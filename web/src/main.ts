@@ -619,7 +619,7 @@ animate();
 // --- PWA : Service Worker & Invitation d'installation ---
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    (isNativeApp() ? navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())) : navigator.serviceWorker.register('/sw.js')).catch(() => {});
   });
 }
 
@@ -850,6 +850,7 @@ function showNativeServerPrompt(errMsg = '') {
 }
 
 async function bootAuth() {
+  await Promise.resolve();
   if (isNativeApp() && !getServerUrl()) {
     showNativeServerPrompt();
     return;
