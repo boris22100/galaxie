@@ -26,7 +26,8 @@ type AlbumDTO struct {
 	Title     string `json:"title"`
 	Artist    string `json:"artist"`
 	Genre     string `json:"genre"`
-	CoverHash string `json:"cover_hash"`
+	CoverHash       string `json:"cover_hash"`
+	ArtistImageHash string `json:"artist_image_hash,omitempty"`
 }
 
 type TrackDTO struct {
@@ -90,7 +91,7 @@ const trackSelectForUser = `
 
 func (s *Server) handleGlobe(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		ORDER BY al.id DESC
 	`)
@@ -121,9 +122,9 @@ func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	var al AlbumDTO
 	err = s.DB.QueryRow(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?
-	`, id).Scan(&al.ID, &al.ArtistID, &al.Title, &al.Artist, &al.Genre, &al.CoverHash)
+	`, id).Scan(&al.ID, &al.ArtistID, &al.Title, &al.Artist, &al.Genre, &al.CoverHash, &al.ArtistImageHash)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -161,7 +162,7 @@ func (s *Server) handleRandomTracks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.Query(`
-		SELECT ar.id, ar.name, COUNT(DISTINCT al.id) as album_count
+		SELECT ar.id, ar.name, ar.image_hash, COUNT(DISTINCT al.id) as album_count
 		FROM artists ar LEFT JOIN albums al ON al.artist_id = ar.id
 		GROUP BY ar.id ORDER BY ar.sort_name
 	`)
@@ -173,10 +174,10 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 	res := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var name string
+		var name, imgHash string
 		var cnt int
-		if rows.Scan(&id, &name, &cnt) == nil {
-			res = append(res, map[string]any{"id": id, "name": name, "album_count": cnt})
+		if rows.Scan(&id, &name, &imgHash, &cnt) == nil {
+			res = append(res, map[string]any{"id": id, "name": name, "image_hash": imgHash, "album_count": cnt})
 		}
 	}
 	writeJSON(w, res)
@@ -185,7 +186,7 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleArtistAlbums(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	rows, err := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		WHERE al.artist_id = ? ORDER BY al.title
 	`, id)
@@ -221,7 +222,7 @@ func (s *Server) handleGenres(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGenreAlbums(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	rows, err := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		WHERE al.genre = ? ORDER BY al.title
 	`, name)
@@ -425,7 +426,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	alRows, _ := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		WHERE al.title LIKE ? OR ar.name LIKE ? LIMIT 12
 	`, like, like)
@@ -513,7 +514,7 @@ func scanAlbums(rows *sql.Rows) []AlbumDTO {
 	res := []AlbumDTO{}
 	for rows.Next() {
 		var a AlbumDTO
-		if rows.Scan(&a.ID, &a.ArtistID, &a.Title, &a.Artist, &a.Genre, &a.CoverHash) == nil {
+		if rows.Scan(&a.ID, &a.ArtistID, &a.Title, &a.Artist, &a.Genre, &a.CoverHash, &a.ArtistImageHash) == nil {
 			res = append(res, a)
 		}
 	}

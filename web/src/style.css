@@ -290,3 +290,15 @@ html, body {
 }
 .modal-body { display: flex; flex-direction: column; gap: 10px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+.artist-row-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.artist-avatar {
+  width: 42px; height: 42px; border-radius: 50%; object-fit: cover;
+  border: 1px solid var(--border); background: var(--pill-light); flex-shrink: 0;
+}
+.artist-avatar-placeholder {
+  width: 42px; height: 42px; border-radius: 50%;
+  background: var(--pill-light); border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: bold; font-size: 14px; color: var(--accent); flex-shrink: 0;
+}

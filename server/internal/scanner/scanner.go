@@ -85,7 +85,6 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 	coversDir := filepath.Join(dataDir, "covers")
 	os.MkdirAll(coversDir, 0755)
 
-	// Charger l'état actuel pour le scan incrémental
 	existing := map[string]fileMeta{}
 	rows, err := conn.Query(`SELECT file_path, file_size, file_mtime FROM tracks`)
 	if err == nil {
@@ -100,7 +99,8 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 	}
 
 	seen := map[string]bool{}
-	triedOnline := map[string]bool{}
+	triedAlbums := map[string]bool{}
+	triedArtists := map[string]bool{}
 	indexed := 0
 
 	walkErr := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
@@ -121,7 +121,6 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 		current.Scanned++
 		statusMu.Unlock()
 
-		// Sauter si inchangé en mode incrémental
 		if !forceFull {
 			if prev, ok := existing[path]; ok && prev.size == info.Size() && prev.mtime == info.ModTime().Unix() {
 				statusMu.Lock()
@@ -133,13 +132,14 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 
 		artistName, albumTitle, genre, trackTitle, trackNum, durationMs := probeFile(path, rootDir, d.Name())
 
-		artistID, err := upsertArtist(conn, artistName)
+		artistImg := ensureArtistImage(artistName, coversDir, triedArtists)
+		artistID, err := upsertArtist(conn, artistName, artistImg)
 		if err != nil {
 			return err
 		}
 
 		albumKey := strings.ToLower(artistName + "|" + albumTitle)
-		coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedOnline)
+		coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedAlbums)
 
 		albumID, err := upsertAlbum(conn, artistID, albumTitle, genre, coverHash)
 		if err != nil {
@@ -170,7 +170,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 		return nil
 	})
 
-	// Nettoyage des fichiers supprimés du disque
+	// Nettoyage des pistes supprimées et des albums/artistes orphelins
 	removed := 0
 	for oldPath := range existing {
 		if !seen[oldPath] {
@@ -179,9 +179,9 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 	}
+	conn.Exec(`DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)`)
+	conn.Exec(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)`)
 	if removed > 0 {
-		conn.Exec(`DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)`)
-		conn.Exec(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)`)
 		statusMu.Lock()
 		current.Removed = removed
 		statusMu.Unlock()
@@ -203,16 +203,16 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 	genre = "Inconnu"
 	title = strings.TrimSuffix(fileName, filepath.Ext(fileName))
 
-	if len(parts) >= 3 {
-		artist = parts[len(parts)-3]
-		album = parts[len(parts)-2]
-	} else if len(parts) == 2 {
-		folder := parts[0]
-		if idx := strings.Index(folder, " - "); idx > 0 {
-			artist = strings.TrimSpace(folder[:idx])
-			album = strings.TrimSpace(folder[idx+3:])
+	if len(parts) >= 2 {
+		parent := parts[len(parts)-2]
+		if idx := strings.Index(parent, " - "); idx > 0 {
+			artist = strings.TrimSpace(parent[:idx])
+			album = strings.TrimSpace(parent[idx+3:])
+		} else if len(parts) >= 3 {
+			artist = parts[len(parts)-3]
+			album = parent
 		} else {
-			album = folder
+			album = parent
 		}
 	}
 
@@ -258,6 +258,49 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 	return
 }
 
+func ensureArtistImage(artist, coversDir string, tried map[string]bool) string {
+	if artist == "" || artist == "Artiste inconnu" {
+		return ""
+	}
+	key := strings.ToLower(artist)
+	sum := md5.Sum([]byte("artist|" + key))
+	hash := "ar_" + hex.EncodeToString(sum[:])
+	dest := filepath.Join(coversDir, hash+".jpg")
+
+	if _, err := os.Stat(dest); err == nil {
+		return hash
+	}
+	if tried[key] {
+		return ""
+	}
+	tried[key] = true
+
+	// API publique Deezer (portraits d'artistes sans clé)
+	resp, err := httpClient.Get("https://api.deezer.com/search/artist?q=" + url.QueryEscape(artist) + "&limit=1")
+	if err != nil || resp.StatusCode != 200 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return ""
+	}
+	defer resp.Body.Close()
+
+	var dz struct {
+		Data []struct {
+			PictureBig    string `json:"picture_big"`
+			PictureMedium string `json:"picture_medium"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&dz); err != nil || len(dz.Data) == 0 {
+		return ""
+	}
+	imgURL := firstNonEmpty(dz.Data[0].PictureBig, dz.Data[0].PictureMedium)
+	if imgURL == "" || !downloadImage(imgURL, dest) {
+		return ""
+	}
+	return hash
+}
+
 func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline map[string]bool) string {
 	sum := md5.Sum([]byte(key))
 	hash := hex.EncodeToString(sum[:])
@@ -290,12 +333,36 @@ func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline ma
 
 	if !triedOnline[key] && artist != "Artiste inconnu" && album != "Album inconnu" {
 		triedOnline[key] = true
-		if downloadCoverArt(artist, album, dest) {
+		if downloadDeezerAlbumCover(artist, album, dest) || downloadCoverArt(artist, album, dest) {
 			return hash
 		}
 	}
 
 	return ""
+}
+
+func downloadDeezerAlbumCover(artist, album, dest string) bool {
+	q := url.QueryEscape(artist + " " + album)
+	resp, err := httpClient.Get("https://api.deezer.com/search/album?q=" + q + "&limit=1")
+	if err != nil || resp.StatusCode != 200 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return false
+	}
+	defer resp.Body.Close()
+
+	var dz struct {
+		Data []struct {
+			CoverBig    string `json:"cover_big"`
+			CoverMedium string `json:"cover_medium"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&dz); err != nil || len(dz.Data) == 0 {
+		return false
+	}
+	imgURL := firstNonEmpty(dz.Data[0].CoverBig, dz.Data[0].CoverMedium)
+	return imgURL != "" && downloadImage(imgURL, dest)
 }
 
 func downloadCoverArt(artist, album, dest string) bool {
@@ -304,7 +371,7 @@ func downloadCoverArt(artist, album, dest string) bool {
 	if err != nil {
 		return false
 	}
-	req.Header.Set("User-Agent", "Galaxie/0.4 (https://github.com/boris22100/galaxie)")
+	req.Header.Set("User-Agent", "Galaxie/0.3 (https://github.com/boris22100/galaxie)")
 
 	resp, err := httpClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
@@ -323,23 +390,25 @@ func downloadCoverArt(artist, album, dest string) bool {
 	if err := json.NewDecoder(resp.Body).Decode(&mb); err != nil || len(mb.Releases) == 0 {
 		return false
 	}
+	return downloadImage(fmt.Sprintf("https://coverartarchive.org/release/%s/front-500", mb.Releases[0].ID), dest)
+}
 
-	coverURL := fmt.Sprintf("https://coverartarchive.org/release/%s/front-500", mb.Releases[0].ID)
-	imgResp, err := httpClient.Get(coverURL)
-	if err != nil || imgResp.StatusCode != 200 {
-		if imgResp != nil {
-			imgResp.Body.Close()
+func downloadImage(imgURL, dest string) bool {
+	resp, err := httpClient.Get(imgURL)
+	if err != nil || resp.StatusCode != 200 {
+		if resp != nil {
+			resp.Body.Close()
 		}
 		return false
 	}
-	defer imgResp.Body.Close()
+	defer resp.Body.Close()
 
 	out, err := os.Create(dest)
 	if err != nil {
 		return false
 	}
 	defer out.Close()
-	n, err := io.Copy(out, imgResp.Body)
+	n, err := io.Copy(out, resp.Body)
 	if err != nil || n == 0 {
 		os.Remove(dest)
 		return false
@@ -371,8 +440,12 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func upsertArtist(conn *sql.DB, name string) (int64, error) {
-	_, err := conn.Exec(`INSERT OR IGNORE INTO artists (name, sort_name) VALUES (?, ?)`, name, strings.ToLower(name))
+func upsertArtist(conn *sql.DB, name, imageHash string) (int64, error) {
+	_, err := conn.Exec(`
+		INSERT INTO artists (name, sort_name, image_hash) VALUES (?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			image_hash = CASE WHEN excluded.image_hash != '' THEN excluded.image_hash ELSE artists.image_hash END
+	`, name, strings.ToLower(name), imageHash)
 	if err != nil {
 		return 0, err
 	}

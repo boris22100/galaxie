@@ -43,7 +43,8 @@ func migrate(conn *sql.DB) error {
 	CREATE TABLE IF NOT EXISTS artists (
 		id        INTEGER PRIMARY KEY,
 		name      TEXT NOT NULL UNIQUE,
-		sort_name TEXT NOT NULL
+		sort_name  TEXT NOT NULL,
+		image_hash TEXT DEFAULT ''
 	);
 
 	CREATE TABLE IF NOT EXISTS albums (
@@ -115,6 +116,7 @@ func migrate(conn *sql.DB) error {
 		`ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN last_played_at DATETIME`,
 		`ALTER TABLE playlists ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE artists ADD COLUMN image_hash TEXT DEFAULT ''`,
 	}
 	for _, q := range alters {
 		_, _ = conn.Exec(q)

@@ -2,7 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-interface Album { id: number; artist_id: number; title: string; artist: string; genre: string; cover_hash: string; }
+interface Album { id: number; artist_id: number; title: string; artist: string; genre: string; cover_hash: string; artist_image_hash?: string; }
 interface Track { id: number; album_id: number; title: string; artist: string; album: string; cover_hash: string; track_num: number; duration_ms: number; format: string; is_favorite: boolean; }
 interface Playlist { id: number; name: string; track_count: number; }
 
@@ -51,6 +51,21 @@ scene.add(globeGroup);
 scene.add(orbitGroup);
 
 const texLoader = new THREE.TextureLoader();
+
+// Masque circulaire lissé pour transformer les pochettes carrées en ronds
+function createCircleAlphaMap(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.beginPath();
+  ctx.arc(128, 128, 122, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  return new THREE.CanvasTexture(c);
+}
+const circleAlphaMap = createCircleAlphaMap();
 let mode: 'globe' | 'orbit' = 'globe';
 let globeSprites: { sprite: THREE.Sprite; album: Album }[] = [];
 let orbitNodes: { obj: THREE.Object3D; radius: number; angle: number; speed: number; onClick: () => void }[] = [];
@@ -103,8 +118,9 @@ function fallbackTexture(title: string, sub: string, bg = '#133542'): THREE.Canv
 
 function getCoverTexture(album: Album, idx: number): THREE.Texture {
   const palette = ['#133542', '#1d4452', '#0f766e', '#115e59', '#1e3a5f', '#155e75'];
-  if (album.cover_hash) {
-    const tex = texLoader.load(`/api/v1/covers/${album.cover_hash}`);
+  const hash = album.cover_hash || album.artist_image_hash;
+  if (hash) {
+    const tex = texLoader.load(`/api/v1/covers/${hash}`);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
@@ -135,7 +151,7 @@ async function showGlobe() {
     const r = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = phi * i;
 
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: getCoverTexture(album, i), transparent: true }));
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: getCoverTexture(album, i), alphaMap: circleAlphaMap, transparent: true }));
     sprite.position.set(Math.cos(theta) * r * radius, y * radius, Math.sin(theta) * r * radius);
     sprite.scale.set(1.45, 1.45, 1);
     sprite.userData = { album };
@@ -148,7 +164,7 @@ async function showGlobe() {
 }
 
 // --- Mode 2 : Système Solaire ---
-function showOrbitScene(centerLabel: string, subLabel: string, items: { title: string; sub: string; coverHash?: string; onClick: () => void }[]) {
+function showOrbitScene(centerLabel: string, subLabel: string, items: { title: string; sub: string; coverHash?: string; onClick: () => void }[], centerImageHash?: string) {
   mode = 'orbit';
   panel.classList.add('hidden');
   drawer.classList.add('hidden');
@@ -159,8 +175,10 @@ function showOrbitScene(centerLabel: string, subLabel: string, items: { title: s
   brandTitle.textContent = centerLabel.toUpperCase();
   statusLabel.textContent = subLabel.toUpperCase();
 
-  const centerTex = fallbackTexture(centerLabel, `${items.length} éléments`, '#102e39');
-  const centerSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: centerTex }));
+  const centerTex = centerImageHash
+    ? Object.assign(texLoader.load(`/api/v1/covers/${centerImageHash}`), { colorSpace: THREE.SRGBColorSpace })
+    : fallbackTexture(centerLabel, `${items.length} éléments`, '#102e39');
+  const centerSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: centerTex, alphaMap: circleAlphaMap, transparent: true }));
   centerSprite.scale.set(2.0, 2.0, 1);
   orbitGroup.add(centerSprite);
 
@@ -179,7 +197,7 @@ function showOrbitScene(centerLabel: string, subLabel: string, items: { title: s
       ? Object.assign(texLoader.load(`/api/v1/covers/${item.coverHash}`), { colorSpace: THREE.SRGBColorSpace })
       : fallbackTexture(item.title, item.sub, '#2dd4bf');
 
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaMap: circleAlphaMap, transparent: true }));
     sprite.scale.set(1.15, 1.15, 1);
     orbitGroup.add(sprite);
 
@@ -278,21 +296,24 @@ async function openAlbumTracks(albumId: number) {
 }
 
 async function openArtistsView() {
-  const artists: { id: number; name: string; album_count: number }[] = await fetch('/api/v1/artists').then(r => r.json());
+  const artists: { id: number; name: string; image_hash?: string; album_count: number }[] = await fetch('/api/v1/artists').then(r => r.json());
   openPanel('Artistes');
   artists.forEach(ar => {
     const row = document.createElement('div');
     row.className = 'list-row';
-    row.innerHTML = `<div class="list-title">${ar.name}</div><div class="list-sub">${ar.album_count} album(s)</div>`;
+    const avatar = ar.image_hash
+      ? `<img class="artist-avatar" src="/api/v1/covers/${ar.image_hash}" alt="" loading="lazy" />`
+      : `<div class="artist-avatar-placeholder">${ar.name.slice(0, 1).toUpperCase()}</div>`;
+    row.innerHTML = `<div class="artist-row-left">${avatar}<div class="list-title">${ar.name}</div></div><div class="list-sub">${ar.album_count} album(s)</div>`;
     row.addEventListener('click', async () => {
       const albums: Album[] = await fetch(`/api/v1/artists/${ar.id}/albums`).then(r => r.json());
       if (albums.length === 1) {
         openAlbumTracks(albums[0].id);
       } else {
         showOrbitScene(ar.name, 'CLIQUE SUR UN ALBUM', albums.map(al => ({
-          title: al.title, sub: al.artist, coverHash: al.cover_hash,
+          title: al.title, sub: al.artist, coverHash: al.cover_hash || ar.image_hash,
           onClick: () => openAlbumTracks(al.id)
-        })));
+        })), ar.image_hash);
       }
     });
     panelBody.appendChild(row);
