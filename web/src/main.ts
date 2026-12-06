@@ -135,7 +135,7 @@ async function showGlobe() {
   orbitGroup.clear();
   orbitNodes = [];
   globeGroup.visible = true;
-  brandTitle.textContent = 'GALAXIE';
+  brandTitle.textContent = 'Galaxie';
   statusLabel.textContent = 'TON UNIVERS MUSICAL';
 
   const albums: Album[] = await fetch('/api/v1/globe').then(r => r.json()).catch(() => []);
@@ -833,7 +833,7 @@ async function bootAuth() {
       return;
     }
     authSetupMode = !!res.setup_required;
-    authTitle.textContent = authSetupMode ? 'INITIALISATION' : 'GALAXIE';
+    authTitle.textContent = authSetupMode ? 'INITIALISATION' : 'Galaxie';
     authSubtitle.textContent = authSetupMode
       ? 'Crée le compte administrateur (mot de passe 8 caractères min.)'
       : 'Connecte-toi pour accéder à ta bibliothèque';
