@@ -105,7 +105,6 @@ func migrate(conn *sql.DB) error {
 
 	CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id, disc_num, track_num);
 	CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
-	CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id);
 	`
 	if _, err := conn.Exec(schema); err != nil {
 		return err
@@ -120,5 +119,6 @@ func migrate(conn *sql.DB) error {
 	for _, q := range alters {
 		_, _ = conn.Exec(q)
 	}
-	return nil
+	_, err := conn.Exec(`CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id)`)
+	return err
 }
