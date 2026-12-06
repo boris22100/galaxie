@@ -11,11 +11,11 @@
 ## ✨ Fonctionnalités
 
 * **Navigation 3D (Three.js)** : Globe interactif à pochettes rondes, infobulles au survol, vue Système Solaire par artiste/playlist, et 3 thèmes intégrés (*BoWiz*, *Sombre*, *Clair*).
-* **Lecteur audiophile** : Direct Play (`FLAC`, `MP3`, `Opus`, `Ogg`, `M4A`, `WAV`, `AAC`, `ALAC`) + **transcodage FFmpeg à la volée** (Opus 256k / Mobile 128k et formats `.dsf`, `.wma`, `.ape`, `.aiff`).
+* **Lecteur audiophile** : Direct Play (`FLAC`, `MP3`, `Opus`, `Ogg`, `M4A`, `WAV`, `AAC`, `ALAC`) + **transcodage FFmpeg à la volée** (Opus 256k / Mobile 128k et formats `.dsf`, `.wma`, `.ape`, `.aiff`) avec **support du seek** (`?start=`).
 * **Égaliseur & Paroles** : égaliseur 5 bandes (Web Audio API) avec préréglages sauvegardés par appareil, **paroles synchronisées** (fichiers `.lrc` locaux + fallback [LRCLIB.net](https://lrclib.net)), préchargement de la piste suivante, shuffle, repeat et file d'attente.
 * **PWA & Contrôles natifs** : application web installable (Service Worker + cache pochettes) et intégration **Media Session API** (écran verrouillé, casque, Bluetooth voiture).
-* **Indexation intelligente (NAS / Local)** : scan incrémental ultra-rapide et planifié, récupération automatique des **portraits d'artistes** (Deezer) et des **pochettes manquantes** (Deezer + MusicBrainz / Cover Art Archive), édition manuelle des albums et pochettes (admin).
-* **Multi-utilisateurs & Sécurité** : authentification `PBKDF2-SHA256`, sessions `HttpOnly` + **Bearer Token** (prêt pour les clients natifs), CORS intégré, et isolation complète des favoris, playlists et historiques d'écoute par utilisateur.
+* **Indexation intelligente (NAS / Local)** : scan incrémental ultra-rapide et planifié, récupération automatique des **portraits d'artistes** (Deezer) et des **pochettes manquantes** (Deezer + MusicBrainz / Cover Art Archive), édition manuelle durable des albums et pochettes (admin).
+* **Multi-utilisateurs & Sécurité** : authentification `PBKDF2-SHA256`, sessions `HttpOnly` à renouvellement glissant + **Bearer Token** (prêt pour les clients natifs), liste et révocation des sessions actives, rate-limiting sur le login, CORS par liste blanche, en-têtes CSP/sécurité, protection anti-SSRF/XSS, et isolation complète des favoris, playlists et historiques d'écoute par utilisateur.
 
 ---
 
@@ -45,6 +45,7 @@ services:
       - GALAXIE_DATA_DIR=/data
       - GALAXIE_MUSIC_DIR=/music
       - GALAXIE_SCAN_INTERVAL=1h
+      - GALAXIE_TRUST_PROXY=1
     volumes:
       - ./data:/data
       - /chemin/vers/ta/musique:/music:ro
@@ -53,7 +54,7 @@ services:
 ### 3. Lancer et mettre à jour
 
 ```bash
-docker compose pull && docker compose up -d
+docker compose pull && docker compose up -d && docker image prune -f
 ```
 
 Au premier lancement, ouvre `http://localhost:8010` (ou ton domaine derrière reverse proxy) pour créer le compte administrateur.
@@ -64,10 +65,12 @@ Au premier lancement, ouvre `http://localhost:8010` (ou ton domaine derrière re
 
 | Variable | Défaut | Description |
 | :--- | :--- | :--- |
-| `GALAXIE_PORT` | `8010` | Port d'écoute HTTP du serveur |
+| `GALAXIE_PORT` | `8010` | Port d'écoute HTTP interne du serveur (modifiable librement) |
 | `GALAXIE_DATA_DIR` | `./data` | Dossier de la base SQLite (`galaxie.db`) et du cache pochettes (`covers/`) |
 | `GALAXIE_MUSIC_DIR` | `./music` | Dossier racine de la bibliothèque musicale (montable en lecture seule `:ro`) |
 | `GALAXIE_SCAN_INTERVAL` | `1h` | Fréquence du scan incrémental automatique (`30m`, `1h`, `6h`, ou `0` pour désactiver) |
+| `GALAXIE_TRUST_PROXY` | *(vide)* | Mettre à `1` derrière un reverse proxy (Traefik/Nginx/Pangolin) pour le rate-limit sur l'IP réelle (`X-Forwarded-For`) |
+| `GALAXIE_CORS_ORIGINS` | `tauri://localhost,[http://tauri.localhost](http://tauri.localhost),capacitor://localhost` | Liste blanche des origines CORS autorisées (séparées par des virgules) |
 | `GALAXIE_AUTH_DISABLED` | *(vide)* | Mettre à `1` pour désactiver l'authentification (réseau local strict uniquement) |
 
 ---
@@ -86,8 +89,8 @@ Au premier lancement, ouvre `http://localhost:8010` (ou ton domaine derrière re
 ## 🛠️ Stack technique
 
 * **Backend** : Go 1.27 (binaire unique avec frontend embarqué via `embed.FS`), SQLite (mode WAL, `modernc.org/sqlite`), FFmpeg / FFprobe.
-* **Frontend** : Vite, TypeScript, Three.js, Web Audio API, PWA.
-* **CI/CD** : GitHub Actions (tests Go, scan de vulnérabilités Trivy, build Docker multi-arch GHCR, releases automatiques).
+* **Frontend** : Vite, TypeScript (`strict`), Three.js (chunk dédié), Web Audio API, PWA.
+* **CI/CD** : GitHub Actions (`gofmt`, `go mod verify`, `go vet`, tests Go, `tsc --noEmit`, Gitleaks, Trivy bloquant, build Docker multi-arch GHCR, releases automatiques).
 
 ---
 
