@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -81,6 +83,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
 	mux.HandleFunc("GET /api/v1/admin/scan/status", s.handleScanStatus)
+	mux.HandleFunc("PUT /api/v1/admin/albums/{id}", s.handleUpdateAlbum)
+	mux.HandleFunc("POST /api/v1/admin/albums/{id}/cover", s.handleUpdateAlbumCover)
 }
 
 const trackSelectForUser = `
@@ -612,4 +616,116 @@ writeJSON(w, map[string]any{"synced": false, "lyrics": lrcResp.PlainLyrics, "sou
 return
 }
 writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": fmt.Sprintf("none")})
+}
+
+func (s *Server) handleUpdateAlbum(w http.ResponseWriter, r *http.Request) {
+id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+if err != nil {
+http.Error(w, "invalid id", 400)
+return
+}
+var body struct {
+Title string `json:"title"`
+Genre string `json:"genre"`
+}
+if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+http.Error(w, "invalid body", 400)
+return
+}
+title := strings.TrimSpace(body.Title)
+genre := strings.TrimSpace(body.Genre)
+if title == "" {
+http.Error(w, "titre requis", 400)
+return
+}
+if genre == "" {
+genre = "Inconnu"
+}
+if _, err := s.DB.Exec(`UPDATE albums SET title = ?, genre = ? WHERE id = ?`, title, genre, id); err != nil {
+http.Error(w, err.Error(), 500)
+return
+}
+writeJSON(w, map[string]any{"status": "ok", "id": id, "title": title, "genre": genre})
+}
+
+func (s *Server) handleUpdateAlbumCover(w http.ResponseWriter, r *http.Request) {
+id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+if err != nil {
+http.Error(w, "invalid id", 400)
+return
+}
+coversDir := filepath.Join(s.DataDir, "covers")
+os.MkdirAll(coversDir, 0755)
+
+tmpFile, err := os.CreateTemp(coversDir, "upload-*")
+if err != nil {
+http.Error(w, err.Error(), 500)
+return
+}
+tmpPath := tmpFile.Name()
+defer os.Remove(tmpPath)
+
+ct := r.Header.Get("Content-Type")
+if strings.HasPrefix(ct, "multipart/form-data") {
+if err := r.ParseMultipartForm(10 << 20); err != nil {
+tmpFile.Close()
+http.Error(w, "fichier trop volumineux (max 10 Mo)", 400)
+return
+}
+file, _, err := r.FormFile("cover")
+if err != nil {
+tmpFile.Close()
+http.Error(w, "champ 'cover' manquant", 400)
+return
+}
+defer file.Close()
+_, err = io.Copy(tmpFile, file)
+tmpFile.Close()
+if err != nil {
+http.Error(w, err.Error(), 500)
+return
+}
+} else {
+var body struct {
+URL string `json:"url"`
+}
+if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !strings.HasPrefix(body.URL, "http") {
+tmpFile.Close()
+http.Error(w, "URL invalide", 400)
+return
+}
+client := &http.Client{Timeout: 10 * time.Second}
+resp, err := client.Get(body.URL)
+if err != nil || resp.StatusCode != 200 {
+tmpFile.Close()
+if resp != nil {
+resp.Body.Close()
+}
+http.Error(w, "impossible de télécharger l'image", 400)
+return
+}
+defer resp.Body.Close()
+_, err = io.Copy(tmpFile, io.LimitReader(resp.Body, 10<<20))
+tmpFile.Close()
+if err != nil {
+http.Error(w, err.Error(), 500)
+return
+}
+}
+
+// Nouveau hash unique pour invalider le cache navigateur/SW
+sum := md5.Sum([]byte(fmt.Sprintf("custom|%d|%d", id, time.Now().UnixNano())))
+hash := "cu_" + hex.EncodeToString(sum[:])
+dest := filepath.Join(coversDir, hash+".jpg")
+
+if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", tmpPath, "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-q:v", "4", dest).Run(); err != nil {
+http.Error(w, "format d'image non supporté", 400)
+return
+}
+
+if _, err := s.DB.Exec(`UPDATE albums SET cover_hash = ? WHERE id = ?`, hash, id); err != nil {
+http.Error(w, err.Error(), 500)
+return
+}
+writeJSON(w, map[string]any{"status": "ok", "cover_hash": hash})
 }

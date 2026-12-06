@@ -1223,3 +1223,78 @@ function openEqualizerView() {
 }
 
 document.getElementById('btn-eq')?.addEventListener('click', openEqualizerView);
+
+// --- v0.3.3 : Édition manuelle d'album (admin) ---
+function openEditAlbumModal(album: Album) {
+  modalTitle.textContent = 'ÉDITER L’ALBUM';
+  modalBody.innerHTML = `
+    <label class="list-sub">Titre de l’album</label>
+    <input id="m-al-title" class="search-input" type="text" value="${album.title.replace(/"/g, '&quot;')}" />
+    <label class="list-sub">Genre</label>
+    <input id="m-al-genre" class="search-input" type="text" value="${(album.genre || '').replace(/"/g, '&quot;')}" />
+    <label class="list-sub">Nouvelle pochette (URL ou fichier local)</label>
+    <input id="m-al-url" class="search-input" type="url" placeholder="https://..." />
+    <input id="m-al-file" type="file" accept="image/*" class="list-sub" />
+    <div id="m-al-err" class="auth-error"></div>
+  `;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">ENREGISTRER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  const titleIn = document.getElementById('m-al-title') as HTMLInputElement;
+  const genreIn = document.getElementById('m-al-genre') as HTMLInputElement;
+  const urlIn = document.getElementById('m-al-url') as HTMLInputElement;
+  const fileIn = document.getElementById('m-al-file') as HTMLInputElement;
+  const errEl = document.getElementById('m-al-err')!;
+
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    errEl.textContent = '';
+    const r1 = await fetch(`/api/v1/admin/albums/${album.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: titleIn.value.trim(), genre: genreIn.value.trim() })
+    });
+    if (!r1.ok) {
+      errEl.textContent = await r1.text();
+      return;
+    }
+
+    if (fileIn.files && fileIn.files[0]) {
+      const fd = new FormData();
+      fd.append('cover', fileIn.files[0]);
+      const r2 = await fetch(`/api/v1/admin/albums/${album.id}/cover`, { method: 'POST', body: fd });
+      if (!r2.ok) { errEl.textContent = await r2.text(); return; }
+    } else if (urlIn.value.trim()) {
+      const r2 = await fetch(`/api/v1/admin/albums/${album.id}/cover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlIn.value.trim() })
+      });
+      if (!r2.ok) { errEl.textContent = await r2.text(); return; }
+    }
+
+    closeModal();
+    openAlbumTracks(album.id);
+    if (mode === 'globe') showGlobe();
+  });
+}
+
+// --- v0.3.3 : Préchargement de la piste suivante ---
+const preloadAudio = new Audio();
+preloadAudio.preload = 'auto';
+let preloadedTrackId = -1;
+
+audio.addEventListener('timeupdate', () => {
+  if (!audio.duration || audio.duration - audio.currentTime > 15) return;
+  const nextTrack = queue[queueIdx + 1];
+  if (!nextTrack || preloadedTrackId === nextTrack.id) return;
+  preloadedTrackId = nextTrack.id;
+  const q = localStorage.getItem('galaxie-quality') || 'original';
+  preloadAudio.src = q === 'original'
+    ? `/api/v1/stream/${nextTrack.id}`
+    : `/api/v1/stream/${nextTrack.id}?format=opus&bitrate=${q}`;
+  preloadAudio.load();
+});
