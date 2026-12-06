@@ -382,7 +382,7 @@ func downloadCoverArt(artist, album, dest string) bool {
 	if err != nil {
 		return false
 	}
-	req.Header.Set("User-Agent", "Galaxie/0.3 (https://github.com/boris22100/galaxie)")
+	req.Header.Set("User-Agent", version.UserAgent())
 
 	resp, err := httpClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {

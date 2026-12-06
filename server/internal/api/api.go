@@ -597,7 +597,7 @@ WHERE t.id = ?
 
 	client := &http.Client{Timeout: 6 * time.Second}
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://lrclib.net/api/get?"+params.Encode(), nil)
-	req.Header.Set("User-Agent", "Galaxie/0.3.2 (https://github.com/boris22100/galaxie)")
+	req.Header.Set("User-Agent", version.UserAgent())
 	resp, err := client.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		if resp != nil {
