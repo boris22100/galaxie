@@ -19,6 +19,7 @@ import (
 
 	"github.com/boris22100/galaxie/internal/auth"
 	"github.com/boris22100/galaxie/internal/scanner"
+	"github.com/boris22100/galaxie/internal/version"
 )
 
 type Server struct {
