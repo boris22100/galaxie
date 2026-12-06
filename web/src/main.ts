@@ -1,3 +1,4 @@
+import { isNativeApp, getServerUrl, setServerUrl, setAuthToken, clearAuthToken, mediaUrl } from './remote';
 function escapeHtml(s: string): string {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -129,7 +130,7 @@ function getCoverTexture(album: Album, idx: number): THREE.Texture {
   const palette = ['#133542', '#1d4452', '#0f766e', '#115e59', '#1e3a5f', '#155e75'];
   const hash = album.cover_hash || album.artist_image_hash;
   if (hash) {
-    const tex = texLoader.load(`/api/v1/covers/${hash}`);
+    const tex = texLoader.load(mediaUrl(`/api/v1/covers/${hash}`));
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
@@ -185,7 +186,7 @@ function showOrbitScene(centerLabel: string, subLabel: string, items: { title: s
   statusLabel.textContent = subLabel.toUpperCase();
 
   const centerTex = centerImageHash
-    ? Object.assign(texLoader.load(`/api/v1/covers/${centerImageHash}`), { colorSpace: THREE.SRGBColorSpace })
+    ? Object.assign(texLoader.load(mediaUrl(`/api/v1/covers/${centerImageHash}`)), { colorSpace: THREE.SRGBColorSpace })
     : fallbackTexture(centerLabel, `${items.length} éléments`, '#102e39');
   const centerSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: centerTex, alphaMap: circleAlphaMap, transparent: true }));
   centerSprite.scale.set(2.0, 2.0, 1);
@@ -311,7 +312,7 @@ async function openArtistsView() {
     const row = document.createElement('div');
     row.className = 'list-row';
     const avatar = ar.image_hash
-      ? `<img class="artist-avatar" src="/api/v1/covers/${ar.image_hash}" alt="" loading="lazy" />`
+      ? `<img class="artist-avatar" src="${mediaUrl(`/api/v1/covers/${ar.image_hash}`)}" alt="" loading="lazy" />`
       : `<div class="artist-avatar-placeholder">${ar.name.slice(0, 1).toUpperCase()}</div>`;
     row.innerHTML = `<div class="artist-row-left">${avatar}<div class="list-title">${escapeHtml(ar.name)}</div></div><div class="list-sub">${ar.album_count} album(s)</div>`;
     row.addEventListener('click', async () => {
@@ -872,6 +873,7 @@ authForm.addEventListener('submit', async (e) => {
     return;
   }
   const data = await resp.json();
+  if (data.token) setAuthToken(data.token);
   currentUser = data.user;
   authPassInput.value = '';
   authOverlay.classList.add('hidden');
@@ -881,7 +883,8 @@ authForm.addEventListener('submit', async (e) => {
 });
 
 btnLogout.addEventListener('click', async () => {
-  await fetch('/api/v1/auth/logout', { method: 'POST' });
+  await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
+  clearAuthToken();
   audio.pause();
   currentUser = null;
   drawer.classList.add('hidden');
@@ -1309,8 +1312,8 @@ audio.addEventListener('timeupdate', () => {
   preloadedTrackId = nextTrack.id;
   const q = localStorage.getItem('galaxie-quality') || 'original';
   preloadAudio.src = q === 'original'
-    ? `/api/v1/stream/${nextTrack.id}`
-    : `/api/v1/stream/${nextTrack.id}?format=opus&bitrate=${q}`;
+    ? mediaUrl(`/api/v1/stream/${nextTrack.id}`)
+    : mediaUrl(`/api/v1/stream/${nextTrack.id}?format=opus&bitrate=${q}`);
   preloadAudio.load();
 });
 
@@ -1378,7 +1381,7 @@ function buildStreamUrl(track: Track, startSec = 0): string {
     params.set('start', startSec.toFixed(2));
   }
   const qs = params.toString();
-  return `/api/v1/stream/${track.id}${qs ? '?' + qs : ''}`;
+  return mediaUrl(`/api/v1/stream/${track.id}${qs ? '?' + qs : ''}`);
 }
 
 function seekTo(targetSec: number) {
@@ -1395,4 +1398,11 @@ function seekTo(targetSec: number) {
     seekOffset = 0;
     audio.currentTime = clamped;
   }
+}
+
+// --- v0.4.0 : Configuration serveur distant (Tauri Desktop / Mobile) ---
+const authServerInput = document.getElementById('auth-server') as HTMLInputElement | null;
+if (authServerInput && isNativeApp()) {
+  authServerInput.classList.remove('hidden');
+  authServerInput.value = getServerUrl();
 }

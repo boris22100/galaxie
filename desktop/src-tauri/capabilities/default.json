@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions par défaut pour Galaxie Desktop",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}
