@@ -205,7 +205,7 @@ function showOrbitScene(centerLabel: string, subLabel: string, items: { title: s
     orbitGroup.add(ring);
 
     const tex = item.coverHash
-      ? Object.assign(texLoader.load(`/api/v1/covers/${item.coverHash}`), { colorSpace: THREE.SRGBColorSpace })
+      ? Object.assign(texLoader.load(mediaUrl(`/api/v1/covers/${item.coverHash}`)), { colorSpace: THREE.SRGBColorSpace })
       : fallbackTexture(item.title, item.sub, '#2dd4bf');
 
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaMap: circleAlphaMap, transparent: true }));
@@ -301,7 +301,7 @@ async function openAlbumTracks(albumId: number) {
   const data = await fetch(`/api/v1/albums/${albumId}`).then(r => r.json());
   const al: Album = data.album;
   openPanel(`${escapeHtml(al.artist)} — ${escapeHtml(al.title)}`);
-  const cover = al.cover_hash ? `<img src="/api/v1/covers/${al.cover_hash}" />` : '';
+  const cover = al.cover_hash ? `<img src="${mediaUrl(`/api/v1/covers/${al.cover_hash}`)}" />` : '';
   const hero = `<div class="album-hero">${cover}<div><div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)} · ${escapeHtml(al.genre)}</div></div></div>`;
   renderTrackList(data.tracks, hero);
 }
@@ -481,7 +481,7 @@ function playQueue(tracks: Track[], index: number) {
 
   nowPlayingTitle.textContent = t.title;
   nowPlayingArtist.textContent = `${escapeHtml(t.artist)} — ${escapeHtml(t.album)}`;
-  playerCover.src = t.cover_hash ? `/api/v1/covers/${t.cover_hash}` : fallbackDataUrl(t.album, t.artist);
+  playerCover.src = t.cover_hash ? mediaUrl(`/api/v1/covers/${t.cover_hash}`) : fallbackDataUrl(t.album, t.artist);
   syncPlayerFavUI(t.is_favorite);
   statusLabel.classList.add('hidden');
   playerBar.classList.remove('hidden');
