@@ -58,6 +58,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/playlists/{id}", s.handlePlaylistTracks)
 	mux.HandleFunc("POST /api/v1/playlists/{id}/tracks", s.handleAddPlaylistTrack)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
 }
@@ -366,4 +367,46 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, map[string]any{"artists": []any{}, "albums": []AlbumDTO{}, "tracks": []TrackDTO{}})
+		return
+	}
+	like := "%" + q + "%"
+
+	arRows, _ := s.DB.Query(`SELECT id, name FROM artists WHERE name LIKE ? ORDER BY sort_name LIMIT 10`, like)
+	artists := []map[string]any{}
+	if arRows != nil {
+		defer arRows.Close()
+		for arRows.Next() {
+			var id int64
+			var name string
+			if arRows.Scan(&id, &name) == nil {
+				artists = append(artists, map[string]any{"id": id, "name": name})
+			}
+		}
+	}
+
+	alRows, _ := s.DB.Query(`
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		WHERE al.title LIKE ? OR ar.name LIKE ? LIMIT 12
+	`, like, like)
+	albums := []AlbumDTO{}
+	if alRows != nil {
+		defer alRows.Close()
+		albums = scanAlbums(alRows)
+	}
+
+	trRows, _ := s.DB.Query(trackSelect+` WHERE t.title LIKE ? OR ar.name LIKE ? OR al.title LIKE ? LIMIT 30`, like, like, like)
+	tracks := []TrackDTO{}
+	if trRows != nil {
+		defer trRows.Close()
+		tracks = scanTracks(trRows)
+	}
+
+	writeJSON(w, map[string]any{"artists": artists, "albums": albums, "tracks": tracks})
 }

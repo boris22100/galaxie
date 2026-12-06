@@ -14,7 +14,10 @@
 <body>
   <!-- HUD Haut -->
   <header class="hud-top">
-    <button id="btn-menu" class="pill pill-light">MENU</button>
+    <div class="hud-left">
+      <button id="btn-menu" class="pill pill-light">MENU</button>
+      <button id="btn-search-open" class="pill pill-light" title="Rechercher (/)">⌕</button>
+    </div>
     <div class="brand" id="btn-home" title="Retour au Globe">
       <svg class="brand-logo" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true">
         <path d="M 8 40 A 26 9 -24 0 1 56 24" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
@@ -42,6 +45,7 @@
     </div>
 
     <div class="drawer-section">TA BIBLIOTHÈQUE</div>
+    <button class="nav-item" data-nav="search">⌕ Rechercher</button>
     <button class="nav-item" data-nav="all-songs">♫ Tous les titres</button>
     <button class="nav-item" data-nav="albums">◉ Albums (Globe)</button>
     <button class="nav-item" data-nav="artists">🎤 Artistes</button>
@@ -71,7 +75,7 @@
     <div id="panel-body" class="panel-body"></div>
   </section>
 
-  <!-- HUD Bas (Lecteur élargi avec CD rotatif) -->
+  <!-- HUD Bas (Lecteur complet) -->
   <footer class="hud-bottom">
     <div id="status-label">TON UNIVERS MUSICAL</div>
     <div id="player-bar" class="player-bar hidden">
@@ -87,10 +91,14 @@
       </div>
 
       <div class="player-controls">
+        <button id="btn-shuffle" class="icon-btn" title="Aléatoire">🔀</button>
         <button id="btn-prev" class="icon-btn" title="Piste précédente">⏮</button>
-        <button id="btn-player-play" class="pill pill-dark btn-play-circle" title="Lecture / Pause">▶</button>
+        <button id="btn-player-play" class="pill pill-dark btn-play-circle" title="Lecture / Pause (Espace)">▶</button>
         <button id="btn-next" class="icon-btn" title="Piste suivante">⏭</button>
-        <button id="btn-player-fav" class="icon-btn btn-fav-star" title="Ajouter aux favoris">☆</button>
+        <button id="btn-repeat" class="icon-btn" title="Répéter">🔁</button>
+        <button id="btn-player-fav" class="icon-btn btn-fav-star" title="Favori">☆</button>
+        <button id="btn-queue" class="icon-btn" title="File d’attente">☰</button>
+        <input id="player-volume" type="range" min="0" max="1" step="0.05" value="1" class="player-volume" title="Volume" />
       </div>
     </div>
   </footer>

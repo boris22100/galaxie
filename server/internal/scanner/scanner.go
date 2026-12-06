@@ -5,20 +5,26 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var audioExts = map[string]bool{
 	".flac": true, ".mp3": true, ".opus": true, ".ogg": true,
 	".m4a": true, ".wav": true, ".aac": true, ".alac": true, ".dsf": true,
 }
+
+var httpClient = &http.Client{Timeout: 8 * time.Second}
 
 type ffprobeOutput struct {
 	Format struct {
@@ -31,7 +37,10 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
 	coversDir := filepath.Join(dataDir, "covers")
 	os.MkdirAll(coversDir, 0755)
 
+	// Évite de réinterroger MusicBrainz plusieurs fois pour le même album pendant un scan
+	triedOnline := map[string]bool{}
 	count := 0
+
 	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
@@ -45,7 +54,6 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
 			return nil
 		}
 
-		// Lecture tags via ffprobe
 		artistName, albumTitle, genre, trackTitle, trackNum, durationMs := probeFile(path, rootDir, d.Name())
 
 		artistID, err := upsertArtist(conn, artistName)
@@ -53,8 +61,8 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
 			return err
 		}
 
-		// Gestion pochette (fichier local ou embarqué)
-		coverHash := ensureCover(path, coversDir, artistName+"|"+albumTitle)
+		albumKey := strings.ToLower(artistName + "|" + albumTitle)
+		coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedOnline)
 
 		albumID, err := upsertAlbum(conn, artistID, albumTitle, genre, coverHash)
 		if err != nil {
@@ -84,7 +92,6 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
 }
 
 func probeFile(path, rootDir, fileName string) (artist, album, genre, title string, trackNum, durationMs int) {
-	// Valeurs par défaut depuis l'arborescence
 	rel, _ := filepath.Rel(rootDir, path)
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	artist = "Artiste inconnu"
@@ -147,8 +154,8 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 	return
 }
 
-func ensureCover(trackPath, coversDir, key string) string {
-	sum := md5.Sum([]byte(strings.ToLower(key)))
+func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline map[string]bool) string {
+	sum := md5.Sum([]byte(key))
 	hash := hex.EncodeToString(sum[:])
 	dest := filepath.Join(coversDir, hash+".jpg")
 
@@ -156,7 +163,7 @@ func ensureCover(trackPath, coversDir, key string) string {
 		return hash
 	}
 
-	// 1. Chercher une image locale dans le dossier de l'album
+	// 1. Image locale dans le dossier
 	dir := filepath.Dir(trackPath)
 	candidates := []string{"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "Cover.jpg", "Folder.jpg"}
 	for _, name := range candidates {
@@ -165,14 +172,13 @@ func ensureCover(trackPath, coversDir, key string) string {
 			if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", src, "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-q:v", "4", dest).Run(); err == nil {
 				return hash
 			}
-			// Fallback copie simple
 			if copyFile(src, dest) == nil {
 				return hash
 			}
 		}
 	}
 
-	// 2. Extraire la pochette embarquée dans le fichier audio
+	// 2. Pochette embarquée dans le fichier audio
 	if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", trackPath, "-an", "-vcodec", "mjpeg", "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-frames:v", "1", dest).Run(); err == nil {
 		if st, err := os.Stat(dest); err == nil && st.Size() > 0 {
 			return hash
@@ -180,7 +186,64 @@ func ensureCover(trackPath, coversDir, key string) string {
 		os.Remove(dest)
 	}
 
+	// 3. Fallback en ligne : MusicBrainz + Cover Art Archive
+	if !triedOnline[key] && artist != "Artiste inconnu" && album != "Album inconnu" {
+		triedOnline[key] = true
+		if downloadCoverArt(artist, album, dest) {
+			return hash
+		}
+	}
+
 	return ""
+}
+
+func downloadCoverArt(artist, album, dest string) bool {
+	q := url.QueryEscape(fmt.Sprintf(`artist:"%s" AND release:"%s"`, artist, album))
+	req, err := http.NewRequest("GET", "https://musicbrainz.org/ws/2/release/?query="+q+"&fmt=json&limit=1", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "Galaxie/0.3 (https://github.com/boris22100/galaxie)")
+
+	resp, err := httpClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return false
+	}
+	defer resp.Body.Close()
+
+	var mb struct {
+		Releases []struct {
+			ID string `json:"id"`
+		} `json:"releases"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&mb); err != nil || len(mb.Releases) == 0 {
+		return false
+	}
+
+	coverURL := fmt.Sprintf("https://coverartarchive.org/release/%s/front-500", mb.Releases[0].ID)
+	imgResp, err := httpClient.Get(coverURL)
+	if err != nil || imgResp.StatusCode != 200 {
+		if imgResp != nil {
+			imgResp.Body.Close()
+		}
+		return false
+	}
+	defer imgResp.Body.Close()
+
+	out, err := os.Create(dest)
+	if err != nil {
+		return false
+	}
+	defer out.Close()
+	n, err := io.Copy(out, imgResp.Body)
+	if err != nil || n == 0 {
+		os.Remove(dest)
+		return false
+	}
+	return true
 }
 
 func copyFile(src, dst string) error {

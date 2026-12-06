@@ -614,3 +614,130 @@ audio.addEventListener('loadedmetadata', () => {
     navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: audio.currentTime });
   }
 });
+
+// --- Phase 2 : Recherche, Shuffle, Repeat, Volume, Queue & Raccourcis ---
+let shuffleMode = false;
+let repeatMode: 'off' | 'all' | 'one' = 'off';
+
+const btnShuffle = document.getElementById('btn-shuffle')!;
+const btnRepeat = document.getElementById('btn-repeat')!;
+const btnQueue = document.getElementById('btn-queue')!;
+const btnSearchOpen = document.getElementById('btn-search-open')!;
+const playerVolume = document.getElementById('player-volume') as HTMLInputElement;
+
+// Volume persisté
+const savedVol = localStorage.getItem('galaxie-volume');
+if (savedVol !== null) {
+  audio.volume = Number(savedVol);
+  playerVolume.value = savedVol;
+}
+playerVolume.addEventListener('input', () => {
+  audio.volume = Number(playerVolume.value);
+  localStorage.setItem('galaxie-volume', playerVolume.value);
+});
+
+btnShuffle.addEventListener('click', () => {
+  shuffleMode = !shuffleMode;
+  btnShuffle.classList.toggle('active', shuffleMode);
+});
+
+btnRepeat.addEventListener('click', () => {
+  repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
+  btnRepeat.textContent = repeatMode === 'one' ? '🔂' : '🔁';
+  btnRepeat.classList.toggle('active', repeatMode !== 'off');
+});
+
+// Override logique de fin de piste pour gérer Shuffle & Repeat
+audio.addEventListener('ended', () => {
+  if (!queue.length) return;
+  if (repeatMode === 'one') {
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+    return;
+  }
+  if (shuffleMode) {
+    const next = Math.floor(Math.random() * queue.length);
+    playQueue(queue, next);
+    return;
+  }
+  if (queueIdx + 1 < queue.length) {
+    playQueue(queue, queueIdx + 1);
+  } else if (repeatMode === 'all') {
+    playQueue(queue, 0);
+  }
+});
+
+// File d'attente
+btnQueue.addEventListener('click', () => {
+  openPanel(`File d'attente (${queue.length})`);
+  renderTrackList(queue);
+});
+
+// Recherche instantanée
+function openSearchView() {
+  openPanel('Rechercher');
+  panelBody.innerHTML = `<input id="search-input" class="search-input" type="search" placeholder="Artiste, album ou titre..." autofocus /><div id="search-results"></div>`;
+  const input = document.getElementById('search-input') as HTMLInputElement;
+  const results = document.getElementById('search-results')!;
+  let timer: number | undefined;
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(async () => {
+      const q = input.value.trim();
+      if (!q) { results.innerHTML = ''; return; }
+      const data = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`).then(r => r.json());
+      results.innerHTML = '';
+
+      if (data.albums?.length) {
+        results.innerHTML += '<div class="search-section">ALBUMS</div>';
+        data.albums.forEach((al: Album) => {
+          const row = document.createElement('div');
+          row.className = 'list-row';
+          row.innerHTML = `<div class="list-title">${al.title}</div><div class="list-sub">${al.artist}</div>`;
+          row.addEventListener('click', () => openAlbumTracks(al.id));
+          results.appendChild(row);
+        });
+      }
+
+      if (data.tracks?.length) {
+        results.innerHTML += '<div class="search-section">TITRES</div>';
+        data.tracks.forEach((t: Track, idx: number) => {
+          const row = document.createElement('div');
+          row.className = 'list-row';
+          row.innerHTML = `<div class="list-meta"><div class="list-title">${t.title}</div><div class="list-sub">${t.artist} — ${t.album}</div></div>`;
+          row.addEventListener('click', () => playQueue(data.tracks, idx));
+          results.appendChild(row);
+        });
+      }
+
+      if (!data.albums?.length && !data.tracks?.length) {
+        results.innerHTML = '<div class="list-sub">Aucun résultat.</div>';
+      }
+    }, 180);
+  });
+  setTimeout(() => input.focus(), 50);
+}
+
+btnSearchOpen.addEventListener('click', openSearchView);
+drawer.querySelector('[data-nav="search"]')?.addEventListener('click', openSearchView);
+
+// Raccourcis clavier
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+  if (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+    e.preventDefault();
+    openSearchView();
+  } else if (e.code === 'Space') {
+    e.preventDefault();
+    togglePlayPause();
+  } else if (e.key === 'ArrowRight') {
+    if (e.shiftKey && queueIdx + 1 < queue.length) playQueue(queue, queueIdx + 1);
+    else if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + 10);
+  } else if (e.key === 'ArrowLeft') {
+    if (e.shiftKey && queueIdx > 0) playQueue(queue, queueIdx - 1);
+    else audio.currentTime = Math.max(0, audio.currentTime - 10);
+  }
+});
