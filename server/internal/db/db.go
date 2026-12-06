@@ -54,6 +54,7 @@ func migrate(conn *sql.DB) error {
 		year       INTEGER DEFAULT 0,
 		genre      TEXT DEFAULT 'Inconnu',
 		cover_hash TEXT DEFAULT '',
+		is_custom  INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(artist_id, title)
 	);
@@ -117,6 +118,7 @@ func migrate(conn *sql.DB) error {
 		`ALTER TABLE tracks ADD COLUMN last_played_at DATETIME`,
 		`ALTER TABLE playlists ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE artists ADD COLUMN image_hash TEXT DEFAULT ''`,
+		`ALTER TABLE albums ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, q := range alters {
 		_, _ = conn.Exec(q)

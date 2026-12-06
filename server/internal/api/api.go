@@ -2,19 +2,20 @@ package api
 
 import (
 	"crypto/md5"
-	"encoding/hex"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
-	"io"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
-	"time"
-	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/boris22100/galaxie/internal/auth"
 	"github.com/boris22100/galaxie/internal/scanner"
@@ -27,11 +28,11 @@ type Server struct {
 }
 
 type AlbumDTO struct {
-	ID        int64  `json:"id"`
-	ArtistID  int64  `json:"artist_id"`
-	Title     string `json:"title"`
-	Artist    string `json:"artist"`
-	Genre     string `json:"genre"`
+	ID              int64  `json:"id"`
+	ArtistID        int64  `json:"artist_id"`
+	Title           string `json:"title"`
+	Artist          string `json:"artist"`
+	Genre           string `json:"genre"`
 	CoverHash       string `json:"cover_hash"`
 	ArtistImageHash string `json:"artist_image_hash,omitempty"`
 }
@@ -149,7 +150,7 @@ func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAllTracks(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
-	rows, err := s.DB.Query(trackSelectForUser+` ORDER BY ar.sort_name, al.title, t.track_num LIMIT 1000`, uid, uid)
+	rows, err := s.DB.Query(trackSelectForUser+` ORDER BY ar.sort_name, al.title, t.track_num`, uid, uid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -319,7 +320,9 @@ func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
-	var body struct{ Name string `json:"name"` }
+	var body struct {
+		Name string `json:"name"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
 		http.Error(w, "invalid name", 400)
 		return
@@ -369,12 +372,14 @@ func (s *Server) handleAddPlaylistTrack(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "forbidden", 403)
 		return
 	}
-	var body struct{ TrackID int64 `json:"track_id"` }
+	var body struct {
+		TrackID int64 `json:"track_id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body", 400)
 		return
 	}
-	_, err := s.DB.Exec(`INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id) VALUES (?, ?)`, pid, body.TrackID)
+	_, err := s.DB.Exec(`INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, COALESCE((SELECT MAX(position) + 1 FROM playlist_tracks WHERE playlist_id = ?), 1))`, pid, body.TrackID, pid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -468,11 +473,16 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reqFormat := strings.ToLower(r.URL.Query().Get("format"))
-	bitrate := r.URL.Query().Get("bitrate")
-	if bitrate == "" {
+	if reqFormat != "" && reqFormat != "opus" {
+		reqFormat = ""
+	}
+	allowedBitrates := map[string]string{
+		"96": "96k", "96k": "96k", "128": "128k", "128k": "128k",
+		"192": "192k", "192k": "192k", "256": "256k", "256k": "256k", "320": "320k", "320k": "320k",
+	}
+	bitrate, ok := allowedBitrates[strings.ToLower(r.URL.Query().Get("bitrate"))]
+	if !ok {
 		bitrate = "192k"
-	} else if !strings.HasSuffix(bitrate, "k") {
-		bitrate += "k"
 	}
 
 	if reqFormat == "" && !needsTranscode[strings.ToLower(format)] {
@@ -549,183 +559,200 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
-id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-if err != nil {
-http.Error(w, "invalid id", 400)
-return
-}
-var filePath, title, artist, album string
-var durationMs int
-err = s.DB.QueryRow(`
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var filePath, title, artist, album string
+	var durationMs int
+	err = s.DB.QueryRow(`
 SELECT t.file_path, t.title, ar.name, al.title, t.duration_ms
 FROM tracks t
 JOIN albums al ON al.id = t.album_id
 JOIN artists ar ON ar.id = t.artist_id
 WHERE t.id = ?
 `, id).Scan(&filePath, &title, &artist, &album, &durationMs)
-if err != nil {
-http.NotFound(w, r)
-return
-}
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
 
-// 1. Fichier .lrc local à côté de la piste
-lrcPath := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
-if data, err := os.ReadFile(lrcPath); err == nil && len(data) > 0 {
-writeJSON(w, map[string]any{"synced": true, "lyrics": string(data), "source": "local"})
-return
-}
+	// 1. Fichier .lrc local à côté de la piste
+	lrcPath := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
+	if data, err := os.ReadFile(lrcPath); err == nil && len(data) > 0 {
+		writeJSON(w, map[string]any{"synced": true, "lyrics": string(data), "source": "local"})
+		return
+	}
 
-// 2. Fallback en ligne : LRCLIB.net (API ouverte sans clé)
-params := url.Values{}
-params.Set("artist_name", artist)
-params.Set("track_name", title)
-if album != "" && album != "Album inconnu" {
-params.Set("album_name", album)
-}
-if durationMs > 0 {
-params.Set("duration", strconv.Itoa(durationMs/1000))
-}
+	// 2. Fallback en ligne : LRCLIB.net (API ouverte sans clé)
+	params := url.Values{}
+	params.Set("artist_name", artist)
+	params.Set("track_name", title)
+	if album != "" && album != "Album inconnu" {
+		params.Set("album_name", album)
+	}
+	if durationMs > 0 {
+		params.Set("duration", strconv.Itoa(durationMs/1000))
+	}
 
-client := &http.Client{Timeout: 6 * time.Second}
-req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://lrclib.net/api/get?"+params.Encode(), nil)
-req.Header.Set("User-Agent", "Galaxie/0.3.2 (https://github.com/boris22100/galaxie)")
-resp, err := client.Do(req)
-if err != nil || resp.StatusCode != 200 {
-if resp != nil {
-resp.Body.Close()
-}
-writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
-return
-}
-defer resp.Body.Close()
+	client := &http.Client{Timeout: 6 * time.Second}
+	req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://lrclib.net/api/get?"+params.Encode(), nil)
+	req.Header.Set("User-Agent", "Galaxie/0.3.2 (https://github.com/boris22100/galaxie)")
+	resp, err := client.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
+		return
+	}
+	defer resp.Body.Close()
 
-var lrcResp struct {
-SyncedLyrics string `json:"syncedLyrics"`
-PlainLyrics  string `json:"plainLyrics"`
-}
-if err := json.NewDecoder(resp.Body).Decode(&lrcResp); err != nil {
-writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
-return
-}
-if strings.TrimSpace(lrcResp.SyncedLyrics) != "" {
-writeJSON(w, map[string]any{"synced": true, "lyrics": lrcResp.SyncedLyrics, "source": "lrclib"})
-return
-}
-if strings.TrimSpace(lrcResp.PlainLyrics) != "" {
-writeJSON(w, map[string]any{"synced": false, "lyrics": lrcResp.PlainLyrics, "source": "lrclib"})
-return
-}
-writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": fmt.Sprintf("none")})
+	var lrcResp struct {
+		SyncedLyrics string `json:"syncedLyrics"`
+		PlainLyrics  string `json:"plainLyrics"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&lrcResp); err != nil {
+		writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
+		return
+	}
+	if strings.TrimSpace(lrcResp.SyncedLyrics) != "" {
+		writeJSON(w, map[string]any{"synced": true, "lyrics": lrcResp.SyncedLyrics, "source": "lrclib"})
+		return
+	}
+	if strings.TrimSpace(lrcResp.PlainLyrics) != "" {
+		writeJSON(w, map[string]any{"synced": false, "lyrics": lrcResp.PlainLyrics, "source": "lrclib"})
+		return
+	}
+	writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": fmt.Sprintf("none")})
 }
 
 func (s *Server) handleUpdateAlbum(w http.ResponseWriter, r *http.Request) {
-id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-if err != nil {
-http.Error(w, "invalid id", 400)
-return
-}
-var body struct {
-Title string `json:"title"`
-Genre string `json:"genre"`
-}
-if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-http.Error(w, "invalid body", 400)
-return
-}
-title := strings.TrimSpace(body.Title)
-genre := strings.TrimSpace(body.Genre)
-if title == "" {
-http.Error(w, "titre requis", 400)
-return
-}
-if genre == "" {
-genre = "Inconnu"
-}
-if _, err := s.DB.Exec(`UPDATE albums SET title = ?, genre = ? WHERE id = ?`, title, genre, id); err != nil {
-http.Error(w, err.Error(), 500)
-return
-}
-writeJSON(w, map[string]any{"status": "ok", "id": id, "title": title, "genre": genre})
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+		Genre string `json:"genre"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	genre := strings.TrimSpace(body.Genre)
+	if title == "" {
+		http.Error(w, "titre requis", 400)
+		return
+	}
+	if genre == "" {
+		genre = "Inconnu"
+	}
+	if _, err := s.DB.Exec(`UPDATE albums SET title = ?, genre = ?, is_custom = 1 WHERE id = ?`, title, genre, id); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok", "id": id, "title": title, "genre": genre})
 }
 
 func (s *Server) handleUpdateAlbumCover(w http.ResponseWriter, r *http.Request) {
-id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-if err != nil {
-http.Error(w, "invalid id", 400)
-return
-}
-coversDir := filepath.Join(s.DataDir, "covers")
-os.MkdirAll(coversDir, 0755)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	coversDir := filepath.Join(s.DataDir, "covers")
+	os.MkdirAll(coversDir, 0755)
 
-tmpFile, err := os.CreateTemp(coversDir, "upload-*")
-if err != nil {
-http.Error(w, err.Error(), 500)
-return
-}
-tmpPath := tmpFile.Name()
-defer os.Remove(tmpPath)
+	tmpFile, err := os.CreateTemp(coversDir, "upload-*")
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
 
-ct := r.Header.Get("Content-Type")
-if strings.HasPrefix(ct, "multipart/form-data") {
-if err := r.ParseMultipartForm(10 << 20); err != nil {
-tmpFile.Close()
-http.Error(w, "fichier trop volumineux (max 10 Mo)", 400)
-return
-}
-file, _, err := r.FormFile("cover")
-if err != nil {
-tmpFile.Close()
-http.Error(w, "champ 'cover' manquant", 400)
-return
-}
-defer file.Close()
-_, err = io.Copy(tmpFile, file)
-tmpFile.Close()
-if err != nil {
-http.Error(w, err.Error(), 500)
-return
-}
-} else {
-var body struct {
-URL string `json:"url"`
-}
-if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !strings.HasPrefix(body.URL, "http") {
-tmpFile.Close()
-http.Error(w, "URL invalide", 400)
-return
-}
-client := &http.Client{Timeout: 10 * time.Second}
-resp, err := client.Get(body.URL)
-if err != nil || resp.StatusCode != 200 {
-tmpFile.Close()
-if resp != nil {
-resp.Body.Close()
-}
-http.Error(w, "impossible de télécharger l'image", 400)
-return
-}
-defer resp.Body.Close()
-_, err = io.Copy(tmpFile, io.LimitReader(resp.Body, 10<<20))
-tmpFile.Close()
-if err != nil {
-http.Error(w, err.Error(), 500)
-return
-}
+	ct := r.Header.Get("Content-Type")
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		if err := r.ParseMultipartForm(10 << 20); err != nil {
+			tmpFile.Close()
+			http.Error(w, "fichier trop volumineux (max 10 Mo)", 400)
+			return
+		}
+		file, _, err := r.FormFile("cover")
+		if err != nil {
+			tmpFile.Close()
+			http.Error(w, "champ 'cover' manquant", 400)
+			return
+		}
+		defer file.Close()
+		_, err = io.Copy(tmpFile, io.LimitReader(file, 10<<20))
+		tmpFile.Close()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	} else {
+		var body struct {
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !isSafePublicURL(body.URL) {
+			tmpFile.Close()
+			http.Error(w, "URL invalide", 400)
+			return
+		}
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Get(body.URL)
+		if err != nil || resp.StatusCode != 200 {
+			tmpFile.Close()
+			if resp != nil {
+				resp.Body.Close()
+			}
+			http.Error(w, "impossible de télécharger l'image", 400)
+			return
+		}
+		defer resp.Body.Close()
+		_, err = io.Copy(tmpFile, io.LimitReader(resp.Body, 10<<20))
+		tmpFile.Close()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	}
+
+	// Nouveau hash unique pour invalider le cache navigateur/SW
+	sum := md5.Sum([]byte(fmt.Sprintf("custom|%d|%d", id, time.Now().UnixNano())))
+	hash := "cu_" + hex.EncodeToString(sum[:])
+	dest := filepath.Join(coversDir, hash+".jpg")
+
+	if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", tmpPath, "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-q:v", "4", dest).Run(); err != nil {
+		http.Error(w, "format d'image non supporté", 400)
+		return
+	}
+
+	if _, err := s.DB.Exec(`UPDATE albums SET cover_hash = ? WHERE id = ?`, hash, id); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok", "cover_hash": hash})
 }
 
-// Nouveau hash unique pour invalider le cache navigateur/SW
-sum := md5.Sum([]byte(fmt.Sprintf("custom|%d|%d", id, time.Now().UnixNano())))
-hash := "cu_" + hex.EncodeToString(sum[:])
-dest := filepath.Join(coversDir, hash+".jpg")
-
-if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", tmpPath, "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-q:v", "4", dest).Run(); err != nil {
-http.Error(w, "format d'image non supporté", 400)
-return
-}
-
-if _, err := s.DB.Exec(`UPDATE albums SET cover_hash = ? WHERE id = ?`, hash, id); err != nil {
-http.Error(w, err.Error(), 500)
-return
-}
-writeJSON(w, map[string]any{"status": "ok", "cover_hash": hash})
+func isSafePublicURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return false
+	}
+	ips, err := net.LookupIP(u.Hostname())
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return false
+		}
+	}
+	return true
 }

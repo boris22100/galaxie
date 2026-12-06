@@ -1,3 +1,12 @@
+function escapeHtml(s: string): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -236,8 +245,8 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number) 
       : `<button class="icon-btn btn-pl" title="Ajouter à une playlist">＋</button>`;
     row.innerHTML = `
       <div class="list-meta">
-        <div class="list-title">${t.track_num ? t.track_num + '. ' : ''}${t.title}</div>
-        <div class="list-sub">${t.artist} — ${t.album} ${dur ? '· ' + dur : ''} · ${t.format.toUpperCase()}</div>
+        <div class="list-title">${t.track_num ? t.track_num + '. ' : ''}${escapeHtml(t.title)}</div>
+        <div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)} ${dur ? '· ' + dur : ''} · ${t.format.toUpperCase()}</div>
       </div>
       <div>
         <button class="icon-btn btn-fav-star ${t.is_favorite ? 'active' : ''}" data-track-fav="${t.id}" title="Favori">${t.is_favorite ? '★' : '☆'}</button>
@@ -289,9 +298,9 @@ function syncPlayerFavUI(isFav: boolean) {
 async function openAlbumTracks(albumId: number) {
   const data = await fetch(`/api/v1/albums/${albumId}`).then(r => r.json());
   const al: Album = data.album;
-  openPanel(`${al.artist} — ${al.title}`);
+  openPanel(`${escapeHtml(al.artist)} — ${escapeHtml(al.title)}`);
   const cover = al.cover_hash ? `<img src="/api/v1/covers/${al.cover_hash}" />` : '';
-  const hero = `<div class="album-hero">${cover}<div><div class="list-title">${al.title}</div><div class="list-sub">${al.artist} · ${al.genre}</div></div></div>`;
+  const hero = `<div class="album-hero">${cover}<div><div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)} · ${al.genre}</div></div></div>`;
   renderTrackList(data.tracks, hero);
 }
 
@@ -304,7 +313,7 @@ async function openArtistsView() {
     const avatar = ar.image_hash
       ? `<img class="artist-avatar" src="/api/v1/covers/${ar.image_hash}" alt="" loading="lazy" />`
       : `<div class="artist-avatar-placeholder">${ar.name.slice(0, 1).toUpperCase()}</div>`;
-    row.innerHTML = `<div class="artist-row-left">${avatar}<div class="list-title">${ar.name}</div></div><div class="list-sub">${ar.album_count} album(s)</div>`;
+    row.innerHTML = `<div class="artist-row-left">${avatar}<div class="list-title">${escapeHtml(ar.name)}</div></div><div class="list-sub">${ar.album_count} album(s)</div>`;
     row.addEventListener('click', async () => {
       const albums: Album[] = await fetch(`/api/v1/artists/${ar.id}/albums`).then(r => r.json());
       if (albums.length === 1) {
@@ -447,7 +456,7 @@ async function refreshPlaylists() {
   playlistsCache.forEach(p => {
     const b = document.createElement('button');
     b.className = 'nav-item';
-    b.textContent = `  • ${p.name} (${p.track_count})`;
+    b.textContent = `  • ${escapeHtml(p.name)} (${p.track_count})`;
     b.addEventListener('click', () => openPlaylistTracks(p.id));
     box.appendChild(b);
   });
@@ -466,7 +475,7 @@ function playQueue(tracks: Track[], index: number) {
   fetch(`/api/v1/tracks/${t.id}/play`, { method: 'POST' });
 
   nowPlayingTitle.textContent = t.title;
-  nowPlayingArtist.textContent = `${t.artist} — ${t.album}`;
+  nowPlayingArtist.textContent = `${escapeHtml(t.artist)} — ${escapeHtml(t.album)}`;
   playerCover.src = t.cover_hash ? `/api/v1/covers/${t.cover_hash}` : fallbackDataUrl(t.album, t.artist);
   syncPlayerFavUI(t.is_favorite);
   statusLabel.classList.add('hidden');
@@ -758,7 +767,7 @@ function openSearchView() {
         data.albums.forEach((al: Album) => {
           const row = document.createElement('div');
           row.className = 'list-row';
-          row.innerHTML = `<div class="list-title">${al.title}</div><div class="list-sub">${al.artist}</div>`;
+          row.innerHTML = `<div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)}</div>`;
           row.addEventListener('click', () => openAlbumTracks(al.id));
           results.appendChild(row);
         });
@@ -769,7 +778,7 @@ function openSearchView() {
         data.tracks.forEach((t: Track, idx: number) => {
           const row = document.createElement('div');
           row.className = 'list-row';
-          row.innerHTML = `<div class="list-meta"><div class="list-title">${t.title}</div><div class="list-sub">${t.artist} — ${t.album}</div></div>`;
+          row.innerHTML = `<div class="list-meta"><div class="list-title">${escapeHtml(t.title)}</div><div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)}</div></div>`;
           row.addEventListener('click', () => playQueue(data.tracks, idx));
           results.appendChild(row);
         });
@@ -895,9 +904,9 @@ async function renderAdminUsers() {
     const row = document.createElement('div');
     row.className = 'list-row';
     const delBtn = u.id !== currentUser?.id ? `<button class="icon-btn" data-del-uid="${u.id}" title="Supprimer">✕</button>` : '';
-    row.innerHTML = `<div class="list-title">${u.username} <span class="list-sub">(${u.role})</span></div>${delBtn}`;
+    row.innerHTML = `<div class="list-title">${escapeHtml(u.username)} <span class="list-sub">(${u.role})</span></div>${delBtn}`;
     row.querySelector('[data-del-uid]')?.addEventListener('click', async () => {
-      openConfirmModal(`Supprimer l'utilisateur "${u.username}" ?`, async () => {
+      openConfirmModal(`Supprimer l'utilisateur "${escapeHtml(u.username)}" ?`, async () => {
         await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
         renderAdminUsers();
       });
@@ -926,7 +935,7 @@ modalOverlay.addEventListener('click', (e) => { if (e.target === modalOverlay) c
 
 function openConfirmModal(message: string, onConfirm: () => Promise<void> | void) {
   modalTitle.textContent = 'CONFIRMATION';
-  modalBody.innerHTML = `<div class="list-title">${message}</div>`;
+  modalBody.innerHTML = `<div class="list-title">${escapeHtml(message)}</div>`;
   modalActions.innerHTML = `
     <button id="m-cancel" class="pill pill-light">ANNULER</button>
     <button id="m-ok" class="pill pill-dark">CONFIRMER</button>
@@ -971,11 +980,11 @@ function openAddToPlaylistModal(track: Track) {
     document.getElementById('m-new')!.addEventListener('click', () => { closeModal(); openCreatePlaylistModal(); });
     return;
   }
-  modalBody.innerHTML = `<div class="list-sub">${track.artist} — ${track.title}</div>`;
+  modalBody.innerHTML = `<div class="list-sub">${escapeHtml(track.artist)} — ${escapeHtml(track.title)}</div>`;
   playlistsCache.forEach(p => {
     const row = document.createElement('div');
     row.className = 'list-row';
-    row.innerHTML = `<div class="list-title">${p.name}</div><div class="list-sub">${p.track_count} titres</div>`;
+    row.innerHTML = `<div class="list-title">${escapeHtml(p.name)}</div><div class="list-sub">${p.track_count} titres</div>`;
     row.addEventListener('click', async () => {
       await fetch(`/api/v1/playlists/${p.id}/tracks`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1040,7 +1049,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     const hits = raycaster.intersectObjects(globeSprites.map(s => s.sprite));
     if (hits.length > 0) {
       const al: Album = hits[0].object.userData.album;
-      globeTooltip.textContent = `${al.artist} — ${al.title}`;
+      globeTooltip.textContent = `${escapeHtml(al.artist)} — ${escapeHtml(al.title)}`;
       globeTooltip.style.left = `${e.clientX}px`;
       globeTooltip.style.top = `${e.clientY}px`;
       globeTooltip.classList.remove('hidden');
@@ -1078,7 +1087,7 @@ function parseLrc(raw: string): LyricLine[] {
 async function openLyricsView() {
   const t = queue[queueIdx];
   if (!t) return;
-  openPanel(`Paroles — ${t.title}`);
+  openPanel(`Paroles — ${escapeHtml(t.title)}`);
   panelBody.innerHTML = '<div class="list-sub" style="text-align:center">Recherche des paroles...</div>';
   lyricsTrackId = t.id;
   activeLyrics = [];

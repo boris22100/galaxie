@@ -138,12 +138,21 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			return err
 		}
 
-		albumKey := strings.ToLower(artistName + "|" + albumTitle)
-		coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedAlbums)
+		var albumID int64
+		var isCustom int
+		_ = conn.QueryRow(`
+			SELECT al.id, al.is_custom FROM tracks t
+			JOIN albums al ON al.id = t.album_id
+			WHERE t.file_path = ?
+		`, path).Scan(&albumID, &isCustom)
 
-		albumID, err := upsertAlbum(conn, artistID, albumTitle, genre, coverHash)
-		if err != nil {
-			return err
+		if isCustom != 1 || albumID == 0 {
+			albumKey := strings.ToLower(artistName + "|" + albumTitle)
+			coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedAlbums)
+			albumID, err = upsertAlbum(conn, artistID, albumTitle, genre, coverHash)
+			if err != nil {
+				return err
+			}
 		}
 
 		_, err = conn.Exec(`

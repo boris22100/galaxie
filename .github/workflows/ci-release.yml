@@ -10,15 +10,13 @@ on:
 permissions:
   contents: write
   packages: write
-  security-events: write
 
 jobs:
-  security-and-tests:
-    name: Secrets, Tests & Vulnérabilités
+  security-and-test:
+    name: Secrets, Tests & Qualité
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -27,31 +25,35 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Setup Node.js & Build Web
+      - name: Setup Node & Check TypeScript
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Build Frontend
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+      - name: Frontend Typecheck & Build
         working-directory: web
         run: |
-          npm install
+          npm ci
+          npx tsc --noEmit
           npm run build
 
-      - name: Copier dist web pour Go embed
-        run: cp -r web/dist/* server/web/dist/
-
-      - name: Setup Go & Tests
+      - name: Setup Go
         uses: actions/setup-go@v5
         with:
           go-version: "1.27"
-      - name: Go Vet & Test
+          cache-dependency-path: "server/go.sum"
+
+      - name: Vérification Go (gofmt, mod verify, vet, test)
         working-directory: server
         run: |
-          go mod tidy
+          test -z "$(gofmt -l .)"
+          go mod verify
+          cp -r ../web/dist ./web/dist
           go vet ./...
           go test -v ./...
 
-      - name: Scan vulnérabilités code (Trivy FS)
+      - name: Scan vulnérabilités (Trivy FS)
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: "fs"
@@ -59,57 +61,48 @@ jobs:
           severity: "CRITICAL,HIGH"
           exit-code: "0"
 
-  docker-multiarch:
+  docker:
     name: Build & Push Docker (amd64 / arm64)
-    needs: security-and-tests
+    needs: security-and-test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup QEMU
+      - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
-      - name: Setup Docker Buildx
+      - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Login GHCR
-        if: github.event_name != 'pull_request'
+      - name: Login to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker Metadata
+      - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/boris22100/galaxie
+          images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build & Push Multi-Arch
+      - name: Build & Push
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Scan vulnérabilités image (Trivy Image)
-        if: github.event_name != 'pull_request'
-        uses: aquasecurity/trivy-action@master
-        with:
-          image-ref: ghcr.io/boris22100/galaxie:latest
-          severity: "CRITICAL,HIGH"
-          exit-code: "0"
 
       - name: Créer la GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
