@@ -58,7 +58,7 @@ func UserFromContext(ctx context.Context) *User {
 func NewService(db *sql.DB) *Service {
 	raw := os.Getenv("GALAXIE_CORS_ORIGINS")
 	if raw == "" {
-		raw = "tauri://localhost,[http://tauri.localhost](http://tauri.localhost),capacitor://localhost"
+		raw = "tauri://localhost,http://tauri.localhost,capacitor://localhost"
 	}
 	origins := map[string]bool{}
 	for _, o := range strings.Split(raw, ",") {
@@ -89,10 +89,13 @@ func (s *Service) purgeExpiredSessions() {
 }
 
 func (s *Service) allowLogin(r *http.Request) bool {
-	ip := r.Header.Get("X-Forwarded-For")
-	if ip != "" {
-		ip = strings.TrimSpace(strings.Split(ip, ",")[0])
-	} else {
+	var ip string
+	if os.Getenv("GALAXIE_TRUST_PROXY") == "1" {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			ip = strings.TrimSpace(strings.Split(xff, ",")[0])
+		}
+	}
+	if ip == "" {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err == nil {
 			ip = host

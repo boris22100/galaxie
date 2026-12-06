@@ -300,7 +300,7 @@ async function openAlbumTracks(albumId: number) {
   const al: Album = data.album;
   openPanel(`${escapeHtml(al.artist)} — ${escapeHtml(al.title)}`);
   const cover = al.cover_hash ? `<img src="/api/v1/covers/${al.cover_hash}" />` : '';
-  const hero = `<div class="album-hero">${cover}<div><div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)} · ${al.genre}</div></div></div>`;
+  const hero = `<div class="album-hero">${cover}<div><div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)} · ${escapeHtml(al.genre)}</div></div></div>`;
   renderTrackList(data.tracks, hero);
 }
 
@@ -335,7 +335,7 @@ async function openGenresView() {
   genres.forEach(g => {
     const row = document.createElement('div');
     row.className = 'list-row';
-    row.innerHTML = `<div class="list-title">${g.name}</div><div class="list-sub">${g.album_count} album(s)</div>`;
+    row.innerHTML = `<div class="list-title">${escapeHtml(g.name)}</div><div class="list-sub">${g.album_count} album(s)</div>`;
     row.addEventListener('click', async () => {
       const albums: Album[] = await fetch(`/api/v1/genres/${encodeURIComponent(g.name)}/albums`).then(r => r.json());
       showOrbitScene(g.name, 'ALBUMS DU GENRE', albums.map(al => ({
