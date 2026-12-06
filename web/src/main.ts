@@ -538,3 +538,79 @@ function animate() {
 refreshPlaylists();
 showGlobe();
 animate();
+
+// --- PWA : Service Worker & Invitation d'installation ---
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+let deferredPrompt: any = null;
+const btnInstallPwa = document.getElementById('btn-install-pwa');
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  btnInstallPwa?.classList.remove('hidden');
+});
+btnInstallPwa?.addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  btnInstallPwa.classList.add('hidden');
+});
+
+// --- Media Session API (Écran verrouillé, Bluetooth, Casque) ---
+function updateMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const t = queue[queueIdx];
+  if (!t) return;
+
+  const artworkUrl = t.cover_hash
+    ? `${window.location.origin}/api/v1/covers/${t.cover_hash}`
+    : `${window.location.origin}/icon-512.png`;
+
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    artwork: [
+      { src: artworkUrl, sizes: '512x512', type: t.cover_hash ? 'image/jpeg' : 'image/png' }
+    ]
+  });
+}
+
+if ('mediaSession' in navigator) {
+  navigator.mediaSession.setActionHandler('play', () => audio.play().catch(() => {}));
+  navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+  navigator.mediaSession.setActionHandler('previoustrack', () => {
+    if (queueIdx > 0) playQueue(queue, queueIdx - 1);
+  });
+  navigator.mediaSession.setActionHandler('nexttrack', () => {
+    if (queueIdx + 1 < queue.length) playQueue(queue, queueIdx + 1);
+  });
+  navigator.mediaSession.setActionHandler('seekto', (details) => {
+    if (details.seekTime != null && audio.duration) audio.currentTime = details.seekTime;
+  });
+  navigator.mediaSession.setActionHandler('seekbackward', () => {
+    audio.currentTime = Math.max(0, audio.currentTime - 10);
+  });
+  navigator.mediaSession.setActionHandler('seekforward', () => {
+    if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + 10);
+  });
+}
+
+audio.addEventListener('play', () => {
+  updateMediaSession();
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+});
+audio.addEventListener('pause', () => {
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+});
+audio.addEventListener('loadedmetadata', () => {
+  updateMediaSession();
+  if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && audio.duration) {
+    navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: audio.currentTime });
+  }
+});

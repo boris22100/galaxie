@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b222a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>GALAXIE</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
 </head>
 <body>
@@ -11,7 +16,13 @@
   <header class="hud-top">
     <button id="btn-menu" class="pill pill-light">MENU</button>
     <div class="brand" id="btn-home" title="Retour au Globe">
-      <span class="brand-icon">❖</span>
+      <svg class="brand-logo" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true">
+        <path d="M 8 40 A 26 9 -24 0 1 56 24" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+        <circle cx="32" cy="32" r="14" fill="#34d399"/>
+        <circle cx="32" cy="32" r="4.5" fill="#0b222a"/>
+        <path d="M 56 24 A 26 9 -24 0 1 8 40" fill="none" stroke="#2dd4bf" stroke-width="3.5" stroke-linecap="round"/>
+        <circle cx="49" cy="27" r="2.6" fill="#e6f4f1"/>
+      </svg>
       <span id="brand-title">GALAXIE</span>
     </div>
     <button id="btn-play" class="pill pill-dark">ÉCOUTER ▶</button>
@@ -23,7 +34,10 @@
   <!-- Menu Tiroir -->
   <aside id="drawer" class="drawer hidden">
     <div class="drawer-header">
-      <span>GALAXIE</span>
+      <span class="drawer-brand">
+        <img src="/icon.svg" width="22" height="22" alt="" />
+        GALAXIE
+      </span>
       <button id="btn-close-drawer" class="icon-btn">✕</button>
     </div>
 
@@ -45,6 +59,7 @@
 
     <div class="drawer-section">GESTION</div>
     <button class="nav-item" data-nav="settings">⚙ Paramètres</button>
+    <button id="btn-install-pwa" class="nav-item hidden">⬇ Installer l’application</button>
   </aside>
 
   <!-- Panneau Contenu -->

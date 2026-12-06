@@ -12,3 +12,4 @@ server/web/dist/*
 *.db-wal
 *.db-shm
 .DS_Store
+web/public/icon-*.png

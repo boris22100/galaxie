@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#133542"/>
+      <stop offset="100%" stop-color="#0b222a"/>
+    </radialGradient>
+    <linearGradient id="planet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.35"/>
+      <stop offset="50%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Arrière de l'anneau -->
+  <path d="M 74 316 A 206 72 -24 0 1 438 196" fill="none" stroke="url(#ring)" stroke-width="18" stroke-linecap="round" opacity="0.6"/>
+  <!-- Planète / Disque central -->
+  <circle cx="256" cy="256" r="118" fill="url(#planet)"/>
+  <circle cx="256" cy="256" r="32" fill="#0b222a"/>
+  <circle cx="256" cy="256" r="14" fill="#2dd4bf" opacity="0.5"/>
+  <!-- Avant de l'anneau -->
+  <path d="M 438 196 A 206 72 -24 0 1 74 316" fill="none" stroke="url(#ring)" stroke-width="20" stroke-linecap="round"/>
+  <!-- Satellite / Piste en orbite -->
+  <circle cx="388" cy="218" r="18" fill="#e6f4f1"/>
+</svg>
