@@ -4,7 +4,6 @@
   "version": "0.4.0",
   "identifier": "fr.borismallach.galaxie",
   "build": {
-    "beforeBuildCommand": "npm --prefix ../../web ci && npm --prefix ../../web run build",
     "frontendDist": "../../web/dist"
   },
   "app": {
