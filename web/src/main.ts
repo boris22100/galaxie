@@ -834,9 +834,30 @@ const authError = document.getElementById('auth-error')!;
 const authSubmit = document.getElementById('auth-submit')!;
 const btnLogout = document.getElementById('btn-logout')!;
 
+function showNativeServerPrompt(errMsg = '') {
+  const srvInput = document.getElementById('auth-server') as HTMLInputElement | null;
+  if (srvInput) {
+    srvInput.classList.remove('hidden');
+    srvInput.value = getServerUrl();
+  }
+  authSetupMode = false;
+  authTitle.textContent = 'Galaxie';
+  authSubtitle.textContent = 'Renseigne ton serveur Galaxie et connecte-toi';
+  authSubmit.textContent = 'SE CONNECTER';
+  authError.textContent = errMsg;
+  authOverlay.classList.remove('hidden');
+  (srvInput || authUserInput).focus();
+}
+
 async function bootAuth() {
+  if (isNativeApp() && !getServerUrl()) {
+    showNativeServerPrompt();
+    return;
+  }
   try {
-    const res = await fetch('/api/v1/auth/status').then(r => r.json());
+    const resp = await fetch('/api/v1/auth/status');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const res = await resp.json();
     if (res.authenticated && res.user) {
       currentUser = res.user;
       authOverlay.classList.add('hidden');
@@ -844,6 +865,13 @@ async function bootAuth() {
       refreshPlaylists();
       showGlobe();
       return;
+    }
+    if (isNativeApp()) {
+      const srvInput = document.getElementById('auth-server') as HTMLInputElement | null;
+      if (srvInput) {
+        srvInput.classList.remove('hidden');
+        srvInput.value = getServerUrl();
+      }
     }
     authSetupMode = !!res.setup_required;
     authTitle.textContent = authSetupMode ? 'INITIALISATION' : 'Galaxie';
@@ -854,6 +882,10 @@ async function bootAuth() {
     authOverlay.classList.remove('hidden');
     authUserInput.focus();
   } catch {
+    if (isNativeApp()) {
+      showNativeServerPrompt("Serveur injoignable. Vérifie l'URL du serveur.");
+      return;
+    }
     refreshPlaylists();
     showGlobe();
   }
