@@ -302,3 +302,70 @@ html, body {
   display: flex; align-items: center; justify-content: center;
   font-weight: bold; font-size: 14px; color: var(--accent); flex-shrink: 0;
 }
+
+/* Infobulle 3D */
+.globe-tooltip {
+  position: fixed;
+  z-index: 25;
+  pointer-events: none;
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  transform: translate(-50%, -135%);
+}
+
+/* Paroles synchronisées */
+.lyrics-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 6px;
+  text-align: center;
+}
+.lyric-line {
+  font-size: 14px;
+  color: var(--muted);
+  transition: color 0.2s ease, transform 0.2s ease;
+  cursor: pointer;
+}
+.lyric-line.active {
+  color: var(--accent);
+  font-weight: bold;
+  transform: scale(1.04);
+}
+.lyrics-plain {
+  white-space: pre-wrap;
+  line-height: 1.7;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Égaliseur */
+.eq-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  margin-top: 14px;
+}
+.eq-band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.eq-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  height: 130px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.eq-freq { font-size: 11px; color: var(--muted); }
+.eq-val { font-size: 11px; font-weight: bold; }

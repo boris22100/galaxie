@@ -1026,3 +1026,200 @@ function openCreateUserModal() {
     renderAdminUsers();
   });
 }
+
+// --- v0.3.2 : Infobulle 3D au survol ---
+const globeTooltip = document.getElementById('globe-tooltip')!;
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  if (mode === 'globe') {
+    const hits = raycaster.intersectObjects(globeSprites.map(s => s.sprite));
+    if (hits.length > 0) {
+      const al: Album = hits[0].object.userData.album;
+      globeTooltip.textContent = `${al.artist} — ${al.title}`;
+      globeTooltip.style.left = `${e.clientX}px`;
+      globeTooltip.style.top = `${e.clientY}px`;
+      globeTooltip.classList.remove('hidden');
+      renderer.domElement.style.cursor = 'pointer';
+      return;
+    }
+  }
+  globeTooltip.classList.add('hidden');
+  renderer.domElement.style.cursor = 'grab';
+});
+
+renderer.domElement.addEventListener('pointerleave', () => {
+  globeTooltip.classList.add('hidden');
+});
+
+// --- v0.3.2 : Paroles synchronisées (.lrc + LRCLIB) ---
+interface LyricLine { time: number; text: string; }
+let activeLyrics: LyricLine[] = [];
+let lyricsTrackId = -1;
+
+function parseLrc(raw: string): LyricLine[] {
+  const lines: LyricLine[] = [];
+  const regex = /\[(\d+):(\d+(?:\.\d+)?)\](.*)/;
+  for (const line of raw.split('\n')) {
+    const m = line.match(regex);
+    if (m) {
+      const time = Number(m[1]) * 60 + Number(m[2]);
+      const text = m[3].trim();
+      if (text) lines.push({ time, text });
+    }
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+async function openLyricsView() {
+  const t = queue[queueIdx];
+  if (!t) return;
+  openPanel(`Paroles — ${t.title}`);
+  panelBody.innerHTML = '<div class="list-sub" style="text-align:center">Recherche des paroles...</div>';
+  lyricsTrackId = t.id;
+  activeLyrics = [];
+
+  const data = await fetch(`/api/v1/tracks/${t.id}/lyrics`).then(r => r.json()).catch(() => ({ lyrics: '' }));
+  if (lyricsTrackId !== t.id) return;
+
+  if (!data.lyrics) {
+    panelBody.innerHTML = '<div class="list-sub" style="text-align:center">Aucune parole trouvée pour ce titre.</div>';
+    return;
+  }
+
+  if (data.synced) {
+    activeLyrics = parseLrc(data.lyrics);
+    const box = document.createElement('div');
+    box.className = 'lyrics-container';
+    box.id = 'lyrics-box';
+    activeLyrics.forEach((l, i) => {
+      const p = document.createElement('div');
+      p.className = 'lyric-line';
+      p.dataset.lidx = String(i);
+      p.textContent = l.text;
+      p.addEventListener('click', () => { audio.currentTime = l.time; });
+      box.appendChild(p);
+    });
+    panelBody.innerHTML = '';
+    panelBody.appendChild(box);
+    syncActiveLyric();
+  } else {
+    panelBody.innerHTML = `<div class="lyrics-plain"></div>`;
+    panelBody.querySelector('.lyrics-plain')!.textContent = data.lyrics;
+  }
+}
+
+function syncActiveLyric() {
+  if (!activeLyrics.length || !document.getElementById('lyrics-box')) return;
+  const now = audio.currentTime;
+  let activeIdx = -1;
+  for (let i = 0; i < activeLyrics.length; i++) {
+    if (activeLyrics[i].time <= now) activeIdx = i;
+    else break;
+  }
+  document.querySelectorAll('.lyric-line').forEach((el, i) => {
+    const isAct = i === activeIdx;
+    el.classList.toggle('active', isAct);
+    if (isAct) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+audio.addEventListener('timeupdate', syncActiveLyric);
+document.getElementById('btn-lyrics')?.addEventListener('click', openLyricsView);
+
+// --- v0.3.2 : Égaliseur 5 bandes (Web Audio API) ---
+const EQ_FREQS = [60, 230, 910, 3600, 14000];
+const EQ_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
+const EQ_PRESETS: Record<string, number[]> = {
+  'Plat': [0, 0, 0, 0, 0],
+  'Chaleureux': [5, 3, 0, 1.5, 2],
+  'Rock': [4, 2, -1, 3, 4],
+  'Vocal': [-2, 1, 4, 3, 1]
+};
+
+let audioCtx: AudioContext | null = null;
+let eqFilters: BiquadFilterNode[] = [];
+let eqGains: number[] = JSON.parse(localStorage.getItem('galaxie-eq') || '[0,0,0,0,0]');
+
+function ensureAudioGraph() {
+  if (audioCtx) {
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return;
+  }
+  const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!Ctx) return;
+  audioCtx = new Ctx();
+  const source = audioCtx.createMediaElementSource(audio);
+  eqFilters = EQ_FREQS.map((freq, i) => {
+    const f = audioCtx!.createBiquadFilter();
+    f.type = i === 0 ? 'lowshelf' : i === EQ_FREQS.length - 1 ? 'highshelf' : 'peaking';
+    f.frequency.value = freq;
+    f.Q.value = 1.1;
+    f.gain.value = eqGains[i] || 0;
+    return f;
+  });
+  let prev: AudioNode = source;
+  for (const f of eqFilters) {
+    prev.connect(f);
+    prev = f;
+  }
+  prev.connect(audioCtx.destination);
+}
+
+audio.addEventListener('play', ensureAudioGraph);
+
+function applyEqGains(gains: number[]) {
+  eqGains = [...gains];
+  localStorage.setItem('galaxie-eq', JSON.stringify(eqGains));
+  eqFilters.forEach((f, i) => { f.gain.value = eqGains[i] || 0; });
+}
+
+function openEqualizerView() {
+  ensureAudioGraph();
+  openPanel('Égaliseur');
+  const presetsHtml = Object.keys(EQ_PRESETS)
+    .map(name => `<button class="pill pill-light" data-eq-preset="${name}">${name}</button>`)
+    .join('');
+
+  const bandsHtml = EQ_LABELS.map((lbl, i) => `
+    <div class="eq-band">
+      <div class="eq-val" id="eq-val-${i}">${eqGains[i] > 0 ? '+' : ''}${eqGains[i]} dB</div>
+      <input class="eq-slider" type="range" min="-12" max="12" step="0.5" value="${eqGains[i]}" data-eq-band="${i}" />
+      <div class="eq-freq">${lbl}</div>
+    </div>
+  `).join('');
+
+  panelBody.innerHTML = `
+    <div class="list-title">PRÉRÉGLAGES</div>
+    <div class="theme-row">${presetsHtml}</div>
+    <div class="list-title">BANDES DE FRÉQUENCES</div>
+    <div class="eq-grid">${bandsHtml}</div>
+  `;
+
+  panelBody.querySelectorAll('[data-eq-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const preset = EQ_PRESETS[(btn as HTMLElement).dataset.eqPreset!];
+      if (preset) {
+        applyEqGains(preset);
+        openEqualizerView();
+      }
+    });
+  });
+
+  panelBody.querySelectorAll('[data-eq-band]').forEach(slider => {
+    slider.addEventListener('input', () => {
+      const idx = Number((slider as HTMLElement).dataset.eqBand);
+      const val = Number((slider as HTMLInputElement).value);
+      eqGains[idx] = val;
+      applyEqGains(eqGains);
+      const lbl = document.getElementById(`eq-val-${idx}`);
+      if (lbl) lbl.textContent = `${val > 0 ? '+' : ''}${val} dB`;
+    });
+  });
+}
+
+document.getElementById('btn-eq')?.addEventListener('click', openEqualizerView);

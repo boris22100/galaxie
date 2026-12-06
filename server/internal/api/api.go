@@ -4,6 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"fmt"
+	"net/url"
+	"os"
+	"time"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -65,6 +69,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/tracks/{id}/favorite", s.handleToggleFavorite)
 	mux.HandleFunc("GET /api/v1/recent", s.handleRecent)
 	mux.HandleFunc("POST /api/v1/tracks/{id}/play", s.handleMarkPlayed)
+	mux.HandleFunc("GET /api/v1/tracks/{id}/lyrics", s.handleLyrics)
 	mux.HandleFunc("GET /api/v1/playlists", s.handlePlaylists)
 	mux.HandleFunc("POST /api/v1/playlists", s.handleCreatePlaylist)
 	mux.HandleFunc("GET /api/v1/playlists/{id}", s.handlePlaylistTracks)
@@ -537,4 +542,74 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
+id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+if err != nil {
+http.Error(w, "invalid id", 400)
+return
+}
+var filePath, title, artist, album string
+var durationMs int
+err = s.DB.QueryRow(`
+SELECT t.file_path, t.title, ar.name, al.title, t.duration_ms
+FROM tracks t
+JOIN albums al ON al.id = t.album_id
+JOIN artists ar ON ar.id = t.artist_id
+WHERE t.id = ?
+`, id).Scan(&filePath, &title, &artist, &album, &durationMs)
+if err != nil {
+http.NotFound(w, r)
+return
+}
+
+// 1. Fichier .lrc local à côté de la piste
+lrcPath := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
+if data, err := os.ReadFile(lrcPath); err == nil && len(data) > 0 {
+writeJSON(w, map[string]any{"synced": true, "lyrics": string(data), "source": "local"})
+return
+}
+
+// 2. Fallback en ligne : LRCLIB.net (API ouverte sans clé)
+params := url.Values{}
+params.Set("artist_name", artist)
+params.Set("track_name", title)
+if album != "" && album != "Album inconnu" {
+params.Set("album_name", album)
+}
+if durationMs > 0 {
+params.Set("duration", strconv.Itoa(durationMs/1000))
+}
+
+client := &http.Client{Timeout: 6 * time.Second}
+req, _ := http.NewRequestWithContext(r.Context(), "GET", "https://lrclib.net/api/get?"+params.Encode(), nil)
+req.Header.Set("User-Agent", "Galaxie/0.3.2 (https://github.com/boris22100/galaxie)")
+resp, err := client.Do(req)
+if err != nil || resp.StatusCode != 200 {
+if resp != nil {
+resp.Body.Close()
+}
+writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
+return
+}
+defer resp.Body.Close()
+
+var lrcResp struct {
+SyncedLyrics string `json:"syncedLyrics"`
+PlainLyrics  string `json:"plainLyrics"`
+}
+if err := json.NewDecoder(resp.Body).Decode(&lrcResp); err != nil {
+writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
+return
+}
+if strings.TrimSpace(lrcResp.SyncedLyrics) != "" {
+writeJSON(w, map[string]any{"synced": true, "lyrics": lrcResp.SyncedLyrics, "source": "lrclib"})
+return
+}
+if strings.TrimSpace(lrcResp.PlainLyrics) != "" {
+writeJSON(w, map[string]any{"synced": false, "lyrics": lrcResp.PlainLyrics, "source": "lrclib"})
+return
+}
+writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": fmt.Sprintf("none")})
 }
