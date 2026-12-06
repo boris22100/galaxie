@@ -895,12 +895,26 @@ async function bootAuth() {
 authForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   authError.textContent = '';
+  if (isNativeApp()) {
+    const srvInput = document.getElementById('auth-server') as HTMLInputElement | null;
+    if (srvInput) setServerUrl(srvInput.value);
+    if (!getServerUrl()) {
+      authError.textContent = "Renseigne l'URL de ton serveur Galaxie.";
+      return;
+    }
+  }
   const endpoint = authSetupMode ? '/api/v1/auth/setup' : '/api/v1/auth/login';
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: authUserInput.value, password: authPassInput.value })
-  });
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: authUserInput.value, password: authPassInput.value })
+    });
+  } catch {
+    authError.textContent = "Serveur injoignable. Vérifie l'URL du serveur.";
+    return;
+  }
   if (!resp.ok) {
     authError.textContent = (await resp.text()) || 'Erreur d’authentification';
     return;
