@@ -25,6 +25,21 @@ func Open(dataDir string) (*sql.DB, error) {
 
 func migrate(conn *sql.DB) error {
 	schema := `
+	CREATE TABLE IF NOT EXISTS users (
+		id            INTEGER PRIMARY KEY,
+		username      TEXT NOT NULL UNIQUE,
+		password_hash TEXT NOT NULL,
+		role          TEXT NOT NULL DEFAULT 'user',
+		created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS sessions (
+		token_hash TEXT PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		expires_at DATETIME NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
 	CREATE TABLE IF NOT EXISTS artists (
 		id        INTEGER PRIMARY KEY,
 		name      TEXT NOT NULL UNIQUE,
@@ -73,12 +88,12 @@ func migrate(conn *sql.DB) error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id, disc_num, track_num);
+	CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
 	`
 	if _, err := conn.Exec(schema); err != nil {
 		return err
 	}
 
-	// Migrations douces si la base existait déjà
 	alters := []string{
 		`ALTER TABLE tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0`,

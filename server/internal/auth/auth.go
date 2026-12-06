@@ -1,0 +1,343 @@
+package auth
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	cookieName = "galaxie_session"
+	sessionTTL = 30 * 24 * time.Hour
+	pbkdf2Iter = 210000
+)
+
+type ctxKey string
+
+const userCtxKey ctxKey = "galaxie_user"
+
+type User struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+type Service struct {
+	DB *sql.DB
+}
+
+func NewService(db *sql.DB) *Service {
+	return &Service{DB: db}
+}
+
+func HashPassword(password string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	dk, err := pbkdf2.Key(sha256.New, password, salt, pbkdf2Iter, 32)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("pbkdf2$%d$%s$%s", pbkdf2Iter, hex.EncodeToString(salt), hex.EncodeToString(dk)), nil
+}
+
+func VerifyPassword(password, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 4 || parts[0] != "pbkdf2" {
+		return false
+	}
+	iter, err := strconv.Atoi(parts[1])
+	if err != nil || iter < 10000 {
+		return false
+	}
+	salt, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	expected, err := hex.DecodeString(parts[3])
+	if err != nil {
+		return false
+	}
+	dk, err := pbkdf2.Key(sha256.New, password, salt, iter, len(expected))
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare(dk, expected) == 1
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) userCount() int {
+	var n int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return n
+}
+
+func (s *Service) createSession(userID int64) (string, time.Time, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", time.Time{}, err
+	}
+	token := hex.EncodeToString(raw)
+	expires := time.Now().UTC().Add(sessionTTL)
+	_, err := s.DB.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
+		hashToken(token), userID, expires.Format(time.RFC3339))
+	return token, expires, err
+}
+
+func (s *Service) validateRequest(r *http.Request) (*User, bool) {
+	c, err := r.Cookie(cookieName)
+	if err != nil || c.Value == "" {
+		return nil, false
+	}
+	var u User
+	var expStr string
+	err = s.DB.QueryRow(`
+		SELECT u.id, u.username, u.role, s.expires_at
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ?
+	`, hashToken(c.Value)).Scan(&u.ID, &u.Username, &u.Role, &expStr)
+	if err != nil {
+		return nil, false
+	}
+	exp, err := time.Parse(time.RFC3339, expStr)
+	if err != nil || time.Now().UTC().After(exp) {
+		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hashToken(c.Value))
+		return nil, false
+	}
+	return &u, true
+}
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
+	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    token,
+		Path:     "/",
+		Expires:  expires,
+		HttpOnly: true,
+		Secure:   isHTTPS,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isHTTPS,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Service) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/auth/status", s.handleStatus)
+	mux.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/v1/auth/users", s.handleListUsers)
+	mux.HandleFunc("POST /api/v1/auth/users", s.handleCreateUser)
+	mux.HandleFunc("DELETE /api/v1/auth/users/{id}", s.handleDeleteUser)
+}
+
+func (s *Service) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if !strings.HasPrefix(p, "/api/v1/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if p == "/api/v1/auth/status" || p == "/api/v1/auth/setup" || p == "/api/v1/auth/login" || p == "/api/v1/auth/logout" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		user, ok := s.validateRequest(r)
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "unauthorized"})
+			return
+		}
+
+		if (strings.HasPrefix(p, "/api/v1/admin/") || strings.HasPrefix(p, "/api/v1/auth/users")) && user.Role != "admin" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "forbidden"})
+			return
+		}
+
+		ctx := context.WithValue(r.Context(), userCtxKey, user)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
+	setupReq := s.userCount() == 0
+	user, ok := s.validateRequest(r)
+	writeJSON(w, map[string]any{
+		"setup_required": setupReq,
+		"authenticated":  ok,
+		"user":           user,
+	})
+}
+
+func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if s.userCount() > 0 {
+		http.Error(w, "already configured", http.StatusForbidden)
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	username := strings.TrimSpace(body.Username)
+	if len(username) < 2 || len(body.Password) < 8 {
+		http.Error(w, "identifiant (min 2) et mot de passe (min 8 caractères) requis", http.StatusBadRequest)
+		return
+	}
+	hash, err := HashPassword(body.Password)
+	if err != nil {
+		http.Error(w, "hash error", http.StatusInternalServerError)
+		return
+	}
+	res, err := s.DB.Exec(`INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')`, username, hash)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	uid, _ := res.LastInsertId()
+	token, exp, err := s.createSession(uid)
+	if err != nil {
+		http.Error(w, "session error", http.StatusInternalServerError)
+		return
+	}
+	setSessionCookie(w, r, token, exp)
+	writeJSON(w, map[string]any{"user": User{ID: uid, Username: username, Role: "admin"}})
+}
+
+func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	var u User
+	var hash string
+	err := s.DB.QueryRow(`SELECT id, username, role, password_hash FROM users WHERE username = ?`,
+		strings.TrimSpace(body.Username)).Scan(&u.ID, &u.Username, &u.Role, &hash)
+	if err != nil || !VerifyPassword(body.Password, hash) {
+		http.Error(w, "identifiants invalides", http.StatusUnauthorized)
+		return
+	}
+	token, exp, err := s.createSession(u.ID)
+	if err != nil {
+		http.Error(w, "session error", http.StatusInternalServerError)
+		return
+	}
+	setSessionCookie(w, r, token, exp)
+	writeJSON(w, map[string]any{"user": u})
+}
+
+func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil && c.Value != "" {
+		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hashToken(c.Value))
+	}
+	clearSessionCookie(w, r)
+	writeJSON(w, map[string]any{"status": "ok"})
+}
+
+func (s *Service) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.DB.Query(`SELECT id, username, role FROM users ORDER BY id`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	users := []User{}
+	for rows.Next() {
+		var u User
+		if rows.Scan(&u.ID, &u.Username, &u.Role) == nil {
+			users = append(users, u)
+		}
+	}
+	writeJSON(w, users)
+}
+
+func (s *Service) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	username := strings.TrimSpace(body.Username)
+	if len(username) < 2 || len(body.Password) < 8 {
+		http.Error(w, "identifiant (min 2) et mot de passe (min 8) requis", 400)
+		return
+	}
+	role := "user"
+	if body.Role == "admin" {
+		role = "admin"
+	}
+	hash, err := HashPassword(body.Password)
+	if err != nil {
+		http.Error(w, "hash error", 500)
+		return
+	}
+	res, err := s.DB.Exec(`INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)`, username, hash, role)
+	if err != nil {
+		http.Error(w, "utilisateur déjà existant", 400)
+		return
+	}
+	id, _ := res.LastInsertId()
+	writeJSON(w, User{ID: id, Username: username, Role: role})
+}
+
+func (s *Service) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	cur, _ := r.Context().Value(userCtxKey).(*User)
+	if cur != nil && cur.ID == id {
+		http.Error(w, "impossible de supprimer son propre compte", 400)
+		return
+	}
+	_, err := s.DB.Exec(`DELETE FROM users WHERE id = ?`, id)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok"})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}

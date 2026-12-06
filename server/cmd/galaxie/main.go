@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/boris22100/galaxie/internal/api"
+	"github.com/boris22100/galaxie/internal/auth"
 	"github.com/boris22100/galaxie/internal/db"
 	"github.com/boris22100/galaxie/internal/scanner"
 	"github.com/boris22100/galaxie/web"
@@ -40,6 +41,9 @@ func main() {
 	}()
 
 	mux := http.NewServeMux()
+	authSvc := auth.NewService(conn)
+	authSvc.RegisterRoutes(mux)
+
 	srv := &api.Server{DB: conn, MusicDir: musicDir, DataDir: dataDir}
 	srv.RegisterRoutes(mux)
 
@@ -48,6 +52,12 @@ func main() {
 		mux.Handle("/", http.FileServer(http.FS(distFS)))
 	}
 
+	var handler http.Handler = authSvc.Middleware(mux)
+	if os.Getenv("GALAXIE_AUTH_DISABLED") == "1" {
+		log.Printf("ATTENTION : Authentification désactivée (GALAXIE_AUTH_DISABLED=1)")
+		handler = mux
+	}
+
 	log.Printf("Galaxie écoute sur :%s (musique: %s)", port, musicDir)
-	log.Fatal(http.ListenAndServe(":"+port, mux))
+	log.Fatal(http.ListenAndServe(":"+port, handler))
 }

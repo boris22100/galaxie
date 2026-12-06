@@ -243,3 +243,26 @@ html, body {
 @media (max-width: 640px) {
   .player-volume, #btn-shuffle, #btn-repeat { display: none; }
 }
+
+/* Écran Authentification */
+.auth-overlay {
+  position: fixed; inset: 0; z-index: 50;
+  background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.auth-card {
+  width: min(380px, 94vw);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 28px 24px;
+  display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+.auth-logo {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  margin-bottom: 12px; font-weight: bold; letter-spacing: 0.14em;
+}
+.auth-btn { width: 100%; padding: 12px; margin-top: 4px; }
+.auth-error { color: #f87171; font-size: 12px; min-height: 16px; text-align: center; }

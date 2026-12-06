@@ -372,6 +372,7 @@ function openSettingsView() {
       <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
     </div>
     <div id="scan-result" class="list-sub"></div>
+    <div id="admin-users-section"></div>
   `;
 
   panelBody.querySelectorAll('[data-set-theme]').forEach(btn => {
@@ -405,6 +406,7 @@ function openSettingsView() {
     pollStatus();
   });
   pollStatus();
+  renderAdminUsers();
 }
 
 async function refreshPlaylists() {
@@ -569,8 +571,7 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-refreshPlaylists();
-showGlobe();
+bootAuth();
 animate();
 
 // --- PWA : Service Worker & Invitation d'installation ---
@@ -775,3 +776,116 @@ window.addEventListener('keydown', (e) => {
     else audio.currentTime = Math.max(0, audio.currentTime - 10);
   }
 });
+
+// --- Phase 4 : Authentification & Gestion des utilisateurs ---
+interface AuthUser { id: number; username: string; role: string; }
+let currentUser: AuthUser | null = null;
+let authSetupMode = false;
+
+const authOverlay = document.getElementById('auth-overlay')!;
+const authForm = document.getElementById('auth-form') as HTMLFormElement;
+const authTitle = document.getElementById('auth-title')!;
+const authSubtitle = document.getElementById('auth-subtitle')!;
+const authUserInput = document.getElementById('auth-user') as HTMLInputElement;
+const authPassInput = document.getElementById('auth-pass') as HTMLInputElement;
+const authError = document.getElementById('auth-error')!;
+const authSubmit = document.getElementById('auth-submit')!;
+const btnLogout = document.getElementById('btn-logout')!;
+
+async function bootAuth() {
+  try {
+    const res = await fetch('/api/v1/auth/status').then(r => r.json());
+    if (res.authenticated && res.user) {
+      currentUser = res.user;
+      authOverlay.classList.add('hidden');
+      btnLogout.classList.remove('hidden');
+      refreshPlaylists();
+      showGlobe();
+      return;
+    }
+    authSetupMode = !!res.setup_required;
+    authTitle.textContent = authSetupMode ? 'INITIALISATION' : 'GALAXIE';
+    authSubtitle.textContent = authSetupMode
+      ? 'Crée le compte administrateur (mot de passe 8 caractères min.)'
+      : 'Connecte-toi pour accéder à ta bibliothèque';
+    authSubmit.textContent = authSetupMode ? 'CRÉER LE COMPTE ADMIN' : 'SE CONNECTER';
+    authOverlay.classList.remove('hidden');
+    authUserInput.focus();
+  } catch {
+    refreshPlaylists();
+    showGlobe();
+  }
+}
+
+authForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  authError.textContent = '';
+  const endpoint = authSetupMode ? '/api/v1/auth/setup' : '/api/v1/auth/login';
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: authUserInput.value, password: authPassInput.value })
+  });
+  if (!resp.ok) {
+    authError.textContent = (await resp.text()) || 'Erreur d’authentification';
+    return;
+  }
+  const data = await resp.json();
+  currentUser = data.user;
+  authPassInput.value = '';
+  authOverlay.classList.add('hidden');
+  btnLogout.classList.remove('hidden');
+  refreshPlaylists();
+  showGlobe();
+});
+
+btnLogout.addEventListener('click', async () => {
+  await fetch('/api/v1/auth/logout', { method: 'POST' });
+  audio.pause();
+  currentUser = null;
+  drawer.classList.add('hidden');
+  panel.classList.add('hidden');
+  bootAuth();
+});
+
+async function renderAdminUsers() {
+  const box = document.getElementById('admin-users-section');
+  if (!box || currentUser?.role !== 'admin') return;
+
+  const users: AuthUser[] = await fetch('/api/v1/auth/users').then(r => r.json()).catch(() => []);
+  box.innerHTML = `
+    <div class="list-title" style="margin-top:20px">UTILISATEURS</div>
+    <div class="theme-row">
+      <button id="btn-add-user" class="pill pill-light">＋ AJOUTER UN UTILISATEUR</button>
+    </div>
+    <div id="users-list" style="display:flex;flex-direction:column;gap:6px"></div>
+  `;
+
+  const list = document.getElementById('users-list')!;
+  users.forEach(u => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    const delBtn = u.id !== currentUser?.id ? `<button class="icon-btn" data-del-uid="${u.id}" title="Supprimer">✕</button>` : '';
+    row.innerHTML = `<div class="list-title">${u.username} <span class="list-sub">(${u.role})</span></div>${delBtn}`;
+    row.querySelector('[data-del-uid]')?.addEventListener('click', async () => {
+      if (!confirm(`Supprimer l'utilisateur ${u.username} ?`)) return;
+      await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
+      renderAdminUsers();
+    });
+    list.appendChild(row);
+  });
+
+  document.getElementById('btn-add-user')?.addEventListener('click', async () => {
+    const username = prompt('Identifiant du nouvel utilisateur :');
+    if (!username) return;
+    const password = prompt('Mot de passe (8 caractères minimum) :');
+    if (!password || password.length < 8) return alert('Mot de passe trop court (8 caractères min.)');
+    const resp = await fetch('/api/v1/auth/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password, role: 'user' })
+    });
+    if (!resp.ok) alert(await resp.text());
+    else renderAdminUsers();
+  });
+}
