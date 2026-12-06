@@ -1,0 +1,98 @@
+name: Build Android (Tauri v2)
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & Build Tools
+        run: |
+          sdkmanager "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
+
+      - name: Setup Rust (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./desktop/src-tauri -> target"
+
+      - name: Build Frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Generate Tauri icons & init Android
+        working-directory: desktop
+        run: |
+          npx --yes @tauri-apps/cli@2 icon src-tauri/icons/app-icon.png
+          npx --yes @tauri-apps/cli@2 android init --ci
+
+      - name: Build Android APK (aarch64)
+        working-directory: desktop
+        run: npx --yes @tauri-apps/cli@2 android build --apk --target aarch64
+
+      - name: Sign & Align APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          APK_IN=$(find desktop/src-tauri/gen/android/app/build/outputs/apk -name "*-release-unsigned.apk" | head -n 1)
+          if [ -z "$APK_IN" ]; then
+            echo "❌ APK unsigned introuvable"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/galaxie-release.jks
+          TAG="${GITHUB_REF_NAME:-dev}"
+          APK_ALIGNED="/tmp/galaxie-aligned.apk"
+          APK_OUT="Galaxie_${TAG}_aarch64.apk"
+
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -v -p 4 "$APK_IN" "$APK_ALIGNED"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign \
+            --ks /tmp/galaxie-release.jks \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+            --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+            --out "$APK_OUT" \
+            "$APK_ALIGNED"
+
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$APK_OUT"
+          rm -f /tmp/galaxie-release.jks "$APK_ALIGNED"
+
+      - name: Upload APK to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Galaxie_*_aarch64.apk

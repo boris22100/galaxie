@@ -58,7 +58,7 @@ func UserFromContext(ctx context.Context) *User {
 func NewService(db *sql.DB) *Service {
 	raw := os.Getenv("GALAXIE_CORS_ORIGINS")
 	if raw == "" {
-		raw = "tauri://localhost,http://tauri.localhost,capacitor://localhost"
+		raw = "tauri://localhost,http://tauri.localhost,https://tauri.localhost,capacitor://localhost"
 	}
 	origins := map[string]bool{}
 	for _, o := range strings.Split(raw, ",") {
