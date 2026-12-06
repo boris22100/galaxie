@@ -1,0 +1,9 @@
+.git
+.github
+data
+music
+web/node_modules
+web/dist
+docker-compose*.yml
+README.md
+LICENSE

@@ -1,0 +1,14 @@
+data/
+music/
+docker-compose.yml
+docker-compose.override.yml
+.env
+.env.*
+web/node_modules/
+web/dist/
+server/web/dist/*
+!server/web/dist/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

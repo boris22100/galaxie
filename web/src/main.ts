@@ -1,0 +1,540 @@
+import './style.css';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+interface Album { id: number; artist_id: number; title: string; artist: string; genre: string; cover_hash: string; }
+interface Track { id: number; album_id: number; title: string; artist: string; album: string; cover_hash: string; track_num: number; duration_ms: number; format: string; is_favorite: boolean; }
+interface Playlist { id: number; name: string; track_count: number; }
+
+const container = document.getElementById('canvas-container')!;
+const statusLabel = document.getElementById('status-label')!;
+const brandTitle = document.getElementById('brand-title')!;
+const btnMenu = document.getElementById('btn-menu')!;
+const btnHome = document.getElementById('btn-home')!;
+const btnPlay = document.getElementById('btn-play')!;
+const drawer = document.getElementById('drawer')!;
+const panel = document.getElementById('panel')!;
+const panelTitle = document.getElementById('panel-title')!;
+const panelBody = document.getElementById('panel-body')!;
+
+// Lecteur bas
+const playerBar = document.getElementById('player-bar')!;
+const playerDisc = document.getElementById('player-disc')!;
+const playerCover = document.getElementById('player-cover') as HTMLImageElement;
+const nowPlayingTitle = document.getElementById('now-playing-title')!;
+const nowPlayingArtist = document.getElementById('now-playing-artist')!;
+const playerSeek = document.getElementById('player-seek') as HTMLInputElement;
+const btnPlayerPlay = document.getElementById('btn-player-play')!;
+const btnPlayerFav = document.getElementById('btn-player-fav')!;
+const audio = document.getElementById('audio-player') as HTMLAudioElement;
+
+// --- Three.js Setup ---
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 0, 14);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.minDistance = 4;
+controls.maxDistance = 26;
+
+const globeGroup = new THREE.Group();
+const orbitGroup = new THREE.Group();
+scene.add(globeGroup);
+scene.add(orbitGroup);
+
+const texLoader = new THREE.TextureLoader();
+let mode: 'globe' | 'orbit' = 'globe';
+let globeSprites: { sprite: THREE.Sprite; album: Album }[] = [];
+let orbitNodes: { obj: THREE.Object3D; radius: number; angle: number; speed: number; onClick: () => void }[] = [];
+
+let queue: Track[] = [];
+let queueIdx = -1;
+let playlistsCache: Playlist[] = [];
+
+// --- Thèmes ---
+function applyTheme(theme: string) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('galaxie-theme', theme);
+  const bgMap: Record<string, number> = { light: 0xffffff, dark: 0x0c0d10, bowiz: 0x0b222a };
+  scene.background = new THREE.Color(bgMap[theme] ?? 0x0b222a);
+}
+applyTheme(localStorage.getItem('galaxie-theme') || 'bowiz');
+
+// --- Textures Pochettes ---
+function fallbackDataUrl(title: string, sub: string, bg = '#133542'): string {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#e6f4f1';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(title.slice(0, 16), 16, 195);
+  ctx.font = '14px monospace';
+  ctx.fillStyle = 'rgba(230,244,241,0.75)';
+  ctx.fillText(sub.slice(0, 22), 16, 225);
+  return c.toDataURL();
+}
+
+function fallbackTexture(title: string, sub: string, bg = '#133542'): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(title.slice(0, 16), 16, 195);
+  ctx.font = '14px monospace';
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText(sub.slice(0, 22), 16, 225);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function getCoverTexture(album: Album, idx: number): THREE.Texture {
+  const palette = ['#133542', '#1d4452', '#0f766e', '#115e59', '#1e3a5f', '#155e75'];
+  if (album.cover_hash) {
+    const tex = texLoader.load(`/api/v1/covers/${album.cover_hash}`);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  return fallbackTexture(album.title, album.artist, palette[idx % palette.length]);
+}
+
+// --- Mode 1 : Globe d'albums ---
+async function showGlobe() {
+  mode = 'globe';
+  panel.classList.add('hidden');
+  drawer.classList.add('hidden');
+  orbitGroup.clear();
+  orbitNodes = [];
+  globeGroup.visible = true;
+  brandTitle.textContent = 'GALAXIE';
+  statusLabel.textContent = 'TON UNIVERS MUSICAL';
+
+  const albums: Album[] = await fetch('/api/v1/globe').then(r => r.json()).catch(() => []);
+  globeGroup.clear();
+  globeSprites = [];
+
+  const N = albums.length;
+  const radius = 4.6;
+  const phi = Math.PI * (3 - Math.sqrt(5));
+
+  albums.forEach((album, i) => {
+    const y = 1 - (i / Math.max(N - 1, 1)) * 2;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = phi * i;
+
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: getCoverTexture(album, i), transparent: true }));
+    sprite.position.set(Math.cos(theta) * r * radius, y * radius, Math.sin(theta) * r * radius);
+    sprite.scale.set(1.45, 1.45, 1);
+    sprite.userData = { album };
+    globeGroup.add(sprite);
+    globeSprites.push({ sprite, album });
+  });
+
+  camera.position.set(0, 0, 14);
+  controls.update();
+}
+
+// --- Mode 2 : Système Solaire ---
+function showOrbitScene(centerLabel: string, subLabel: string, items: { title: string; sub: string; coverHash?: string; onClick: () => void }[]) {
+  mode = 'orbit';
+  panel.classList.add('hidden');
+  drawer.classList.add('hidden');
+  globeGroup.visible = false;
+  orbitGroup.clear();
+  orbitNodes = [];
+
+  brandTitle.textContent = centerLabel.toUpperCase();
+  statusLabel.textContent = subLabel.toUpperCase();
+
+  const centerTex = fallbackTexture(centerLabel, `${items.length} éléments`, '#102e39');
+  const centerSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: centerTex }));
+  centerSprite.scale.set(2.0, 2.0, 1);
+  orbitGroup.add(centerSprite);
+
+  const ringColor = document.documentElement.getAttribute('data-theme') === 'light' ? 0xd0d0d0 : 0x1d4452;
+
+  items.forEach((item, i) => {
+    const orbitRadius = 2.4 + i * 0.85;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(orbitRadius - 0.015, orbitRadius + 0.015, 96),
+      new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = Math.PI / 2.6;
+    orbitGroup.add(ring);
+
+    const tex = item.coverHash
+      ? Object.assign(texLoader.load(`/api/v1/covers/${item.coverHash}`), { colorSpace: THREE.SRGBColorSpace })
+      : fallbackTexture(item.title, item.sub, '#2dd4bf');
+
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+    sprite.scale.set(1.15, 1.15, 1);
+    orbitGroup.add(sprite);
+
+    const angle = (i * Math.PI * 2) / Math.max(items.length, 1);
+    orbitNodes.push({ obj: sprite, radius: orbitRadius, angle, speed: 0.003 + (items.length - i) * 0.0005, onClick: item.onClick });
+  });
+
+  camera.position.set(0, 4.5, 13);
+  controls.update();
+}
+
+// --- Panneaux Listes ---
+function openPanel(title: string) {
+  drawer.classList.add('hidden');
+  panelTitle.textContent = title.toUpperCase();
+  panelBody.innerHTML = '';
+  panel.classList.remove('hidden');
+}
+
+function renderTrackList(tracks: Track[], headerHtml = '') {
+  if (headerHtml) {
+    const div = document.createElement('div');
+    div.innerHTML = headerHtml;
+    panelBody.appendChild(div);
+  }
+  if (!tracks.length) {
+    panelBody.innerHTML += '<div class="list-sub">Aucun titre trouvé.</div>';
+    return;
+  }
+  tracks.forEach((t, idx) => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    const dur = t.duration_ms ? `${Math.floor(t.duration_ms / 60000)}:${String(Math.floor((t.duration_ms % 60000) / 1000)).padStart(2, '0')}` : '';
+    row.innerHTML = `
+      <div class="list-meta">
+        <div class="list-title">${t.track_num ? t.track_num + '. ' : ''}${t.title}</div>
+        <div class="list-sub">${t.artist} — ${t.album} ${dur ? '· ' + dur : ''} · ${t.format.toUpperCase()}</div>
+      </div>
+      <div>
+        <button class="icon-btn btn-fav-star ${t.is_favorite ? 'active' : ''}" data-track-fav="${t.id}" title="Favori">${t.is_favorite ? '★' : '☆'}</button>
+        <button class="icon-btn btn-pl" title="Ajouter à une playlist">＋</button>
+      </div>
+    `;
+    row.querySelector('.list-meta')!.addEventListener('click', () => playQueue(tracks, idx));
+    row.querySelector('[data-track-fav]')!.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await toggleFavorite(t);
+    });
+    row.querySelector('.btn-pl')!.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!playlistsCache.length) return alert('Crée d’abord une playlist dans le menu (+).');
+      const choice = prompt('ID de la playlist :\n' + playlistsCache.map(p => `${p.id}: ${p.name}`).join('\n'));
+      if (choice) {
+        await fetch(`/api/v1/playlists/${choice}/tracks`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ track_id: t.id })
+        });
+      }
+    });
+    panelBody.appendChild(row);
+  });
+}
+
+async function toggleFavorite(track: Track) {
+  const res = await fetch(`/api/v1/tracks/${track.id}/favorite`, { method: 'POST' }).then(r => r.json());
+  track.is_favorite = !!res.is_favorite;
+
+  // Met à jour l'étoile dans le lecteur si c'est le titre en cours
+  if (queue[queueIdx]?.id === track.id) {
+    queue[queueIdx].is_favorite = track.is_favorite;
+    syncPlayerFavUI(track.is_favorite);
+  }
+  // Met à jour l'étoile dans la liste ouverte si présente
+  const listBtn = document.querySelector(`[data-track-fav="${track.id}"]`);
+  if (listBtn) {
+    listBtn.textContent = track.is_favorite ? '★' : '☆';
+    listBtn.classList.toggle('active', track.is_favorite);
+  }
+}
+
+function syncPlayerFavUI(isFav: boolean) {
+  btnPlayerFav.textContent = isFav ? '★' : '☆';
+  btnPlayerFav.classList.toggle('active', isFav);
+}
+
+// --- Actions Navigation ---
+async function openAlbumTracks(albumId: number) {
+  const data = await fetch(`/api/v1/albums/${albumId}`).then(r => r.json());
+  const al: Album = data.album;
+  openPanel(`${al.artist} — ${al.title}`);
+  const cover = al.cover_hash ? `<img src="/api/v1/covers/${al.cover_hash}" />` : '';
+  const hero = `<div class="album-hero">${cover}<div><div class="list-title">${al.title}</div><div class="list-sub">${al.artist} · ${al.genre}</div></div></div>`;
+  renderTrackList(data.tracks, hero);
+}
+
+async function openArtistsView() {
+  const artists: { id: number; name: string; album_count: number }[] = await fetch('/api/v1/artists').then(r => r.json());
+  openPanel('Artistes');
+  artists.forEach(ar => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.innerHTML = `<div class="list-title">${ar.name}</div><div class="list-sub">${ar.album_count} album(s)</div>`;
+    row.addEventListener('click', async () => {
+      const albums: Album[] = await fetch(`/api/v1/artists/${ar.id}/albums`).then(r => r.json());
+      if (albums.length === 1) {
+        openAlbumTracks(albums[0].id);
+      } else {
+        showOrbitScene(ar.name, 'CLIQUE SUR UN ALBUM', albums.map(al => ({
+          title: al.title, sub: al.artist, coverHash: al.cover_hash,
+          onClick: () => openAlbumTracks(al.id)
+        })));
+      }
+    });
+    panelBody.appendChild(row);
+  });
+}
+
+async function openGenresView() {
+  const genres: { name: string; album_count: number }[] = await fetch('/api/v1/genres').then(r => r.json());
+  openPanel('Genres');
+  genres.forEach(g => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.innerHTML = `<div class="list-title">${g.name}</div><div class="list-sub">${g.album_count} album(s)</div>`;
+    row.addEventListener('click', async () => {
+      const albums: Album[] = await fetch(`/api/v1/genres/${encodeURIComponent(g.name)}/albums`).then(r => r.json());
+      showOrbitScene(g.name, 'ALBUMS DU GENRE', albums.map(al => ({
+        title: al.title, sub: al.artist, coverHash: al.cover_hash,
+        onClick: () => openAlbumTracks(al.id)
+      })));
+    });
+    panelBody.appendChild(row);
+  });
+}
+
+async function openPlaylistsOrbit() {
+  await refreshPlaylists();
+  if (!playlistsCache.length) {
+    openPanel('Playlists');
+    panelBody.innerHTML = '<div class="list-sub">Aucune playlist. Clique sur + dans le menu pour en créer une.</div>';
+    return;
+  }
+  showOrbitScene('PLAYLISTS', 'CLIQUE SUR UNE PLANÈTE', playlistsCache.map(p => ({
+    title: p.name, sub: `${p.track_count} titres`,
+    onClick: () => openPlaylistTracks(p.id)
+  })));
+}
+
+async function openPlaylistTracks(id: number) {
+  const data = await fetch(`/api/v1/playlists/${id}`).then(r => r.json());
+  openPanel(`Playlist : ${data.name}`);
+  renderTrackList(data.tracks);
+}
+
+async function openStatsView() {
+  const s = await fetch('/api/v1/stats').then(r => r.json());
+  openPanel('Statistiques');
+  panelBody.innerHTML = `
+    <div class="stats-grid">
+      <div class="stat-card"><div class="stat-val">${s.tracks}</div><div class="stat-lbl">TITRES</div></div>
+      <div class="stat-card"><div class="stat-val">${s.albums}</div><div class="stat-lbl">ALBUMS</div></div>
+      <div class="stat-card"><div class="stat-val">${s.artists}</div><div class="stat-lbl">ARTISTES</div></div>
+      <div class="stat-card"><div class="stat-val">${s.genres}</div><div class="stat-lbl">GENRES</div></div>
+      <div class="stat-card"><div class="stat-val">${s.total_plays}</div><div class="stat-lbl">ÉCOUTES</div></div>
+    </div>
+  `;
+}
+
+function openSettingsView() {
+  openPanel('Paramètres');
+  panelBody.innerHTML = `
+    <div class="list-title">THÈME VISUEL</div>
+    <div class="theme-row">
+      <button class="pill pill-dark" data-set-theme="bowiz">❖ BoWiz</button>
+      <button class="pill pill-light" data-set-theme="dark">☾ Sombre</button>
+      <button class="pill pill-light" data-set-theme="light">☀ Clair</button>
+    </div>
+    <div class="list-title">BIBLIOTHÈQUE</div>
+    <div class="theme-row">
+      <button id="btn-trigger-scan" class="pill pill-dark">↻ SCANNER LA MUSIQUE</button>
+    </div>
+    <div id="scan-result" class="list-sub"></div>
+  `;
+  panelBody.querySelectorAll('[data-set-theme]').forEach(btn => {
+    btn.addEventListener('click', () => applyTheme((btn as HTMLElement).dataset.setTheme!));
+  });
+  document.getElementById('btn-trigger-scan')!.addEventListener('click', async () => {
+    const out = document.getElementById('scan-result')!;
+    out.textContent = 'Scan en cours...';
+    const res = await fetch('/api/v1/admin/scan', { method: 'POST' }).then(r => r.json());
+    out.textContent = `Terminé : ${res.tracks_indexed} pistes indexées.`;
+  });
+}
+
+async function refreshPlaylists() {
+  playlistsCache = await fetch('/api/v1/playlists').then(r => r.json()).catch(() => []);
+  const box = document.getElementById('drawer-playlists-list')!;
+  box.innerHTML = '';
+  playlistsCache.forEach(p => {
+    const b = document.createElement('button');
+    b.className = 'nav-item';
+    b.textContent = `  • ${p.name} (${p.track_count})`;
+    b.addEventListener('click', () => openPlaylistTracks(p.id));
+    box.appendChild(b);
+  });
+}
+
+// --- Lecteur Audio ---
+function playQueue(tracks: Track[], index: number) {
+  queue = tracks;
+  queueIdx = index;
+  const t = queue[queueIdx];
+  if (!t) return;
+
+  audio.src = `/api/v1/stream/${t.id}`;
+  audio.play().catch(() => {});
+  fetch(`/api/v1/tracks/${t.id}/play`, { method: 'POST' });
+
+  nowPlayingTitle.textContent = t.title;
+  nowPlayingArtist.textContent = `${t.artist} — ${t.album}`;
+  playerCover.src = t.cover_hash ? `/api/v1/covers/${t.cover_hash}` : fallbackDataUrl(t.album, t.artist);
+  syncPlayerFavUI(t.is_favorite);
+  statusLabel.classList.add('hidden');
+  playerBar.classList.remove('hidden');
+}
+
+function togglePlayPause() {
+  if (!audio.src) return;
+  if (audio.paused) audio.play().catch(() => {});
+  else audio.pause();
+}
+
+audio.addEventListener('play', () => {
+  btnPlay.textContent = 'PAUSE ❚❚';
+  btnPlayerPlay.textContent = '❚❚';
+  playerDisc.classList.add('spinning');
+});
+
+audio.addEventListener('pause', () => {
+  btnPlay.textContent = 'ÉCOUTER ▶';
+  btnPlayerPlay.textContent = '▶';
+  playerDisc.classList.remove('spinning');
+});
+
+audio.addEventListener('timeupdate', () => {
+  if (audio.duration) {
+    playerSeek.value = String((audio.currentTime / audio.duration) * 100);
+  }
+});
+
+playerSeek.addEventListener('input', () => {
+  if (audio.duration) {
+    audio.currentTime = (Number(playerSeek.value) / 100) * audio.duration;
+  }
+});
+
+audio.addEventListener('ended', () => {
+  if (queueIdx + 1 < queue.length) playQueue(queue, queueIdx + 1);
+});
+
+document.getElementById('btn-prev')!.addEventListener('click', () => {
+  if (queueIdx > 0) playQueue(queue, queueIdx - 1);
+});
+document.getElementById('btn-next')!.addEventListener('click', () => {
+  if (queueIdx + 1 < queue.length) playQueue(queue, queueIdx + 1);
+});
+btnPlay.addEventListener('click', togglePlayPause);
+btnPlayerPlay.addEventListener('click', togglePlayPause);
+btnPlayerFav.addEventListener('click', () => {
+  const current = queue[queueIdx];
+  if (current) toggleFavorite(current);
+});
+
+// --- Événements Menu & Drawer ---
+btnMenu.addEventListener('click', () => drawer.classList.toggle('hidden'));
+btnHome.addEventListener('click', showGlobe);
+document.getElementById('btn-close-drawer')!.addEventListener('click', () => drawer.classList.add('hidden'));
+document.getElementById('btn-close-panel')!.addEventListener('click', () => panel.classList.add('hidden'));
+
+document.getElementById('btn-new-playlist')!.addEventListener('click', async () => {
+  const name = prompt('Nom de la nouvelle playlist :');
+  if (!name) return;
+  await fetch('/api/v1/playlists', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  });
+  refreshPlaylists();
+});
+
+drawer.querySelectorAll('[data-nav]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const nav = (btn as HTMLElement).dataset.nav;
+    if (nav === 'albums') showGlobe();
+    else if (nav === 'all-songs') { openPanel('Tous les titres'); renderTrackList(await fetch('/api/v1/tracks').then(r => r.json())); }
+    else if (nav === 'artists') openArtistsView();
+    else if (nav === 'genres') openGenresView();
+    else if (nav === 'playlists-orbit') openPlaylistsOrbit();
+    else if (nav === 'favorites') { openPanel('Favoris'); renderTrackList(await fetch('/api/v1/favorites').then(r => r.json())); }
+    else if (nav === 'recent') { openPanel('Écoutés récemment'); renderTrackList(await fetch('/api/v1/recent').then(r => r.json())); }
+    else if (nav === 'stats') openStatsView();
+    else if (nav === 'settings') openSettingsView();
+  });
+});
+
+// --- Raycasting 3D ---
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downPos = { x: 0, y: 0 };
+
+renderer.domElement.addEventListener('pointerdown', e => { downPos = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  if (mode === 'globe') {
+    const hits = raycaster.intersectObjects(globeSprites.map(s => s.sprite));
+    if (hits.length > 0) openAlbumTracks(hits[0].object.userData.album.id);
+  } else {
+    const hits = raycaster.intersectObjects(orbitNodes.map(n => n.obj));
+    if (hits.length > 0) {
+      const node = orbitNodes.find(n => n.obj === hits[0].object);
+      node?.onClick();
+    }
+  }
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (mode === 'globe') {
+    // Le globe s'arrête de tourner pendant la lecture
+    if (audio.paused) {
+      globeGroup.rotation.y += 0.0015;
+    }
+  } else {
+    orbitNodes.forEach(n => {
+      n.angle += n.speed;
+      n.obj.position.set(
+        Math.cos(n.angle) * n.radius,
+        Math.sin(n.angle) * n.radius * Math.sin(Math.PI / 2.6 - Math.PI / 2),
+        Math.sin(n.angle) * n.radius * Math.cos(Math.PI / 2.6 - Math.PI / 2)
+      );
+    });
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+refreshPlaylists();
+showGlobe();
+animate();

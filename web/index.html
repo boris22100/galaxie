@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="bowiz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GALAXIE</title>
+  <link rel="manifest" href="/manifest.json" />
+</head>
+<body>
+  <!-- HUD Haut -->
+  <header class="hud-top">
+    <button id="btn-menu" class="pill pill-light">MENU</button>
+    <div class="brand" id="btn-home" title="Retour au Globe">
+      <span class="brand-icon">❖</span>
+      <span id="brand-title">GALAXIE</span>
+    </div>
+    <button id="btn-play" class="pill pill-dark">ÉCOUTER ▶</button>
+  </header>
+
+  <!-- Scène 3D -->
+  <main id="canvas-container"></main>
+
+  <!-- Menu Tiroir -->
+  <aside id="drawer" class="drawer hidden">
+    <div class="drawer-header">
+      <span>GALAXIE</span>
+      <button id="btn-close-drawer" class="icon-btn">✕</button>
+    </div>
+
+    <div class="drawer-section">TA BIBLIOTHÈQUE</div>
+    <button class="nav-item" data-nav="all-songs">♫ Tous les titres</button>
+    <button class="nav-item" data-nav="albums">◉ Albums (Globe)</button>
+    <button class="nav-item" data-nav="artists">🎤 Artistes</button>
+    <button class="nav-item" data-nav="genres">🎸 Genres</button>
+    <button class="nav-item" data-nav="stats">📈 Statistiques</button>
+
+    <div class="drawer-section row-between">
+      <span>PLAYLISTS</span>
+      <button id="btn-new-playlist" class="icon-btn" title="Nouvelle playlist">＋</button>
+    </div>
+    <button class="nav-item" data-nav="playlists-orbit">🪐 Toutes les playlists</button>
+    <button class="nav-item" data-nav="favorites">★ Favoris</button>
+    <button class="nav-item" data-nav="recent">↺ Écoutés récemment</button>
+    <div id="drawer-playlists-list"></div>
+
+    <div class="drawer-section">GESTION</div>
+    <button class="nav-item" data-nav="settings">⚙ Paramètres</button>
+  </aside>
+
+  <!-- Panneau Contenu -->
+  <section id="panel" class="panel hidden">
+    <div class="panel-header">
+      <div id="panel-title">TITRE</div>
+      <button id="btn-close-panel" class="pill pill-light">FERMER ✕</button>
+    </div>
+    <div id="panel-body" class="panel-body"></div>
+  </section>
+
+  <!-- HUD Bas (Lecteur élargi avec CD rotatif) -->
+  <footer class="hud-bottom">
+    <div id="status-label">TON UNIVERS MUSICAL</div>
+    <div id="player-bar" class="player-bar hidden">
+      <div id="player-disc" class="cd-disc">
+        <img id="player-cover" alt="Pochette" />
+        <div class="cd-hole"></div>
+      </div>
+
+      <div class="player-info">
+        <div id="now-playing-title" class="now-playing-title"></div>
+        <div id="now-playing-artist" class="now-playing-artist"></div>
+        <input id="player-seek" type="range" min="0" max="100" value="0" class="player-seek" />
+      </div>
+
+      <div class="player-controls">
+        <button id="btn-prev" class="icon-btn" title="Piste précédente">⏮</button>
+        <button id="btn-player-play" class="pill pill-dark btn-play-circle" title="Lecture / Pause">▶</button>
+        <button id="btn-next" class="icon-btn" title="Piste suivante">⏭</button>
+        <button id="btn-player-fav" class="icon-btn btn-fav-star" title="Ajouter aux favoris">☆</button>
+      </div>
+    </div>
+  </footer>
+
+  <audio id="audio-player"></audio>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

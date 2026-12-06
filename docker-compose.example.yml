@@ -1,0 +1,14 @@
+services:
+  galaxie:
+    image: ghcr.io/boris22100/galaxie:latest
+    container_name: galaxie
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8010:8010"
+    environment:
+      - GALAXIE_PORT=8010
+      - GALAXIE_DATA_DIR=/data
+      - GALAXIE_MUSIC_DIR=/music
+    volumes:
+      - ./data:/data
+      - ./music:/music:ro

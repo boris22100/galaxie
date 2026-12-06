@@ -1,0 +1,91 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+func Open(dataDir string) (*sql.DB, error) {
+	dbPath := filepath.Join(dataDir, "galaxie.db")
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", dbPath)
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	if err := migrate(conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func migrate(conn *sql.DB) error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS artists (
+		id        INTEGER PRIMARY KEY,
+		name      TEXT NOT NULL UNIQUE,
+		sort_name TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS albums (
+		id         INTEGER PRIMARY KEY,
+		artist_id  INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+		title      TEXT NOT NULL,
+		year       INTEGER DEFAULT 0,
+		genre      TEXT DEFAULT 'Inconnu',
+		cover_hash TEXT DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(artist_id, title)
+	);
+
+	CREATE TABLE IF NOT EXISTS tracks (
+		id             INTEGER PRIMARY KEY,
+		album_id       INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+		artist_id      INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+		title          TEXT NOT NULL,
+		track_num      INTEGER NOT NULL DEFAULT 0,
+		disc_num       INTEGER NOT NULL DEFAULT 1,
+		duration_ms    INTEGER NOT NULL DEFAULT 0,
+		file_path      TEXT NOT NULL UNIQUE,
+		file_size      INTEGER NOT NULL,
+		file_mtime     INTEGER NOT NULL,
+		format         TEXT NOT NULL,
+		is_favorite    INTEGER NOT NULL DEFAULT 0,
+		play_count     INTEGER NOT NULL DEFAULT 0,
+		last_played_at DATETIME
+	);
+
+	CREATE TABLE IF NOT EXISTS playlists (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL UNIQUE,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS playlist_tracks (
+		playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+		track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+		position    INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (playlist_id, track_id)
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id, disc_num, track_num);
+	`
+	if _, err := conn.Exec(schema); err != nil {
+		return err
+	}
+
+	// Migrations douces si la base existait déjà
+	alters := []string{
+		`ALTER TABLE tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN last_played_at DATETIME`,
+	}
+	for _, q := range alters {
+		_, _ = conn.Exec(q)
+	}
+	return nil
+}
