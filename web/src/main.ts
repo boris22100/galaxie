@@ -412,6 +412,7 @@ function openSettingsView() {
       <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
     </div>
     <div id="scan-result" class="list-sub"></div>
+    <div id="user-sessions-section"></div>
     <div id="admin-users-section"></div>
   `;
 
@@ -446,6 +447,7 @@ function openSettingsView() {
     pollStatus();
   });
   pollStatus();
+  renderUserSessions();
   renderAdminUsers();
 }
 
@@ -908,7 +910,8 @@ async function renderAdminUsers() {
     row.querySelector('[data-del-uid]')?.addEventListener('click', async () => {
       openConfirmModal(`Supprimer l'utilisateur "${escapeHtml(u.username)}" ?`, async () => {
         await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
-        renderAdminUsers();
+        renderUserSessions();
+  renderAdminUsers();
       });
     });
     list.appendChild(row);
@@ -1032,7 +1035,8 @@ function openCreateUserModal() {
       return;
     }
     closeModal();
-    renderAdminUsers();
+    renderUserSessions();
+  renderAdminUsers();
   });
 }
 
@@ -1307,3 +1311,30 @@ audio.addEventListener('timeupdate', () => {
     : `/api/v1/stream/${nextTrack.id}?format=opus&bitrate=${q}`;
   preloadAudio.load();
 });
+
+// --- v0.3.6 : Gestion des sessions actives ---
+async function renderUserSessions() {
+  const box = document.getElementById('user-sessions-section');
+  if (!box || !currentUser) return;
+  const sessions: { id: string; created_at: string; expires_at: string; current: boolean }[] =
+    await fetch('/api/v1/auth/sessions').then(r => r.json()).catch(() => []);
+
+  box.innerHTML = `
+    <div class="list-title" style="margin-top:20px">SESSIONS ACTIVES (${sessions.length})</div>
+    <div id="sessions-list" style="display:flex;flex-direction:column;gap:6px"></div>
+  `;
+  const list = document.getElementById('sessions-list')!;
+  sessions.forEach(sess => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    const created = sess.created_at ? new Date(sess.created_at).toLocaleDateString('fr-FR') : '';
+    const badge = sess.current ? ' <span class="list-sub">(Actuelle)</span>' : '';
+    const btn = sess.current ? '' : `<button class="icon-btn" data-rev="${sess.id}" title="Révoquer">✕</button>`;
+    row.innerHTML = `<div class="list-title">Session ${sess.id.slice(0, 8)}${badge}<div class="list-sub">Créée le ${created}</div></div>${btn}`;
+    row.querySelector('[data-rev]')?.addEventListener('click', async () => {
+      await fetch(`/api/v1/auth/sessions/${sess.id}`, { method: 'DELETE' });
+      renderUserSessions();
+    });
+    list.appendChild(row);
+  });
+}

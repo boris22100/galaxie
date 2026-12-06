@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"[github.com/boris22100/galaxie/internal/version](https://github.com/boris22100/galaxie/internal/version)"
 )
 
 var audioExts = map[string]bool{

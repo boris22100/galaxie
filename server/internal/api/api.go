@@ -490,15 +490,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cmd := exec.CommandContext(r.Context(), "ffmpeg",
-		"-v", "quiet",
-		"-i", filePath,
-		"-vn",
-		"-c:a", "libopus",
-		"-b:a", bitrate,
-		"-f", "ogg",
-		"pipe:1",
-	)
+	args := []string{"-v", "quiet"}
+	if startRaw := r.URL.Query().Get("start"); startRaw != "" {
+		if sec, err := strconv.ParseFloat(startRaw, 64); err == nil && sec > 0 {
+			args = append(args, "-ss", fmt.Sprintf("%.2f", sec))
+		}
+	}
+	args = append(args, "-i", filePath, "-vn", "-c:a", "libopus", "-b:a", bitrate, "-f", "ogg", "pipe:1")
+	cmd := exec.CommandContext(r.Context(), "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		http.Error(w, err.Error(), 500)

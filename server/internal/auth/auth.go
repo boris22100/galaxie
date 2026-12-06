@@ -259,6 +259,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/v1/auth/sessions", s.handleListSessions)
+	mux.HandleFunc("DELETE /api/v1/auth/sessions/{hash}", s.handleRevokeSession)
 	mux.HandleFunc("GET /api/v1/auth/users", s.handleListUsers)
 	mux.HandleFunc("POST /api/v1/auth/users", s.handleCreateUser)
 	mux.HandleFunc("DELETE /api/v1/auth/users/{id}", s.handleDeleteUser)
@@ -477,4 +479,52 @@ func (s *Service) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Service) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	u := UserFromContext(r.Context())
+	if u == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	curHash := hashToken(extractToken(r))
+	rows, err := s.DB.Query(`
+		SELECT token_hash, created_at, expires_at
+		FROM sessions
+		WHERE user_id = ?
+		ORDER BY created_at DESC
+	`, u.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+
+	res := []map[string]any{}
+	for rows.Next() {
+		var h, createdAt, expiresAt string
+		if rows.Scan(&h, &createdAt, &expiresAt) == nil {
+			res = append(res, map[string]any{
+				"id":         h,
+				"created_at": createdAt,
+				"expires_at": expiresAt,
+				"current":    h == curHash,
+			})
+		}
+	}
+	writeJSON(w, res)
+}
+
+func (s *Service) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
+	u := UserFromContext(r.Context())
+	if u == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	h := r.PathValue("hash")
+	if _, err := s.DB.Exec(`DELETE FROM sessions WHERE token_hash = ? AND user_id = ?`, h, u.ID); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok"})
 }
