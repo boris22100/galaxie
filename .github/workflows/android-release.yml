@@ -58,6 +58,34 @@ jobs:
           npx tauri icon src-tauri/icons/app-icon.png
           npx tauri android init --ci
 
+      - name: Apply Android System Bars Insets (Status & Nav bar)
+        run: |
+          MAIN_ACT=$(find desktop/src-tauri/gen/android/app/src/main/java -name "MainActivity.kt" | head -n 1)
+          PKG=$(grep "^package " "$MAIN_ACT")
+          cat << KOTLIN > "$MAIN_ACT"
+          $PKG
+
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.view.View
+          import androidx.core.view.ViewCompat
+          import androidx.core.view.WindowInsetsCompat
+
+          class MainActivity : TauriActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+              super.onCreate(savedInstanceState)
+              window.decorView.setBackgroundColor(Color.parseColor("#0b1c22"))
+              val content = findViewById<View>(android.R.id.content)
+              ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+              }
+            }
+          }
+          KOTLIN
+          sed -i 's/^          //' "$MAIN_ACT"
+
       - name: Build Android APK (aarch64)
         working-directory: desktop
         run: npx tauri android build --apk --target aarch64

@@ -51,6 +51,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Install Desktop Tauri CLI
+        working-directory: desktop
+        run: npm install
+
       - name: Generate Tauri icons
         working-directory: desktop
         run: npx --yes @tauri-apps/cli@2 icon src-tauri/icons/app-icon.png
