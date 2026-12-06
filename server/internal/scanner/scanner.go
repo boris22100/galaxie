@@ -16,15 +16,39 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 var audioExts = map[string]bool{
 	".flac": true, ".mp3": true, ".opus": true, ".ogg": true,
-	".m4a": true, ".wav": true, ".aac": true, ".alac": true, ".dsf": true,
+	".m4a": true, ".wav": true, ".aac": true, ".alac": true,
+	".dsf": true, ".wma": true, ".ape": true, ".aiff": true,
 }
 
 var httpClient = &http.Client{Timeout: 8 * time.Second}
+
+type Status struct {
+	Running   bool   `json:"running"`
+	Mode      string `json:"mode"`
+	Scanned   int    `json:"scanned"`
+	Skipped   int    `json:"skipped"`
+	Indexed   int    `json:"indexed"`
+	Removed   int    `json:"removed"`
+	LastRun   string `json:"last_run"`
+	LastError string `json:"last_error,omitempty"`
+}
+
+var (
+	statusMu sync.RWMutex
+	current  Status
+)
+
+func GetStatus() Status {
+	statusMu.RLock()
+	defer statusMu.RUnlock()
+	return current
+}
 
 type ffprobeOutput struct {
 	Format struct {
@@ -33,15 +57,53 @@ type ffprobeOutput struct {
 	} `json:"format"`
 }
 
-func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
+type fileMeta struct {
+	size  int64
+	mtime int64
+}
+
+func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error) {
+	statusMu.Lock()
+	if current.Running {
+		statusMu.Unlock()
+		return 0, fmt.Errorf("scan déjà en cours")
+	}
+	mode := "incremental"
+	if forceFull {
+		mode = "full"
+	}
+	current = Status{Running: true, Mode: mode}
+	statusMu.Unlock()
+
+	defer func() {
+		statusMu.Lock()
+		current.Running = false
+		current.LastRun = time.Now().Format(time.RFC3339)
+		statusMu.Unlock()
+	}()
+
 	coversDir := filepath.Join(dataDir, "covers")
 	os.MkdirAll(coversDir, 0755)
 
-	// Évite de réinterroger MusicBrainz plusieurs fois pour le même album pendant un scan
-	triedOnline := map[string]bool{}
-	count := 0
+	// Charger l'état actuel pour le scan incrémental
+	existing := map[string]fileMeta{}
+	rows, err := conn.Query(`SELECT file_path, file_size, file_mtime FROM tracks`)
+	if err == nil {
+		for rows.Next() {
+			var p string
+			var sz, mt int64
+			if rows.Scan(&p, &sz, &mt) == nil {
+				existing[p] = fileMeta{size: sz, mtime: mt}
+			}
+		}
+		rows.Close()
+	}
 
-	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+	seen := map[string]bool{}
+	triedOnline := map[string]bool{}
+	indexed := 0
+
+	walkErr := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -52,6 +114,21 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
 		info, err := d.Info()
 		if err != nil {
 			return nil
+		}
+
+		seen[path] = true
+		statusMu.Lock()
+		current.Scanned++
+		statusMu.Unlock()
+
+		// Sauter si inchangé en mode incrémental
+		if !forceFull {
+			if prev, ok := existing[path]; ok && prev.size == info.Size() && prev.mtime == info.ModTime().Unix() {
+				statusMu.Lock()
+				current.Skipped++
+				statusMu.Unlock()
+				return nil
+			}
 		}
 
 		artistName, albumTitle, genre, trackTitle, trackNum, durationMs := probeFile(path, rootDir, d.Name())
@@ -85,10 +162,37 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string) (int, error) {
 			log.Printf("Erreur insertion %s: %v", path, err)
 			return nil
 		}
-		count++
+
+		indexed++
+		statusMu.Lock()
+		current.Indexed++
+		statusMu.Unlock()
 		return nil
 	})
-	return count, err
+
+	// Nettoyage des fichiers supprimés du disque
+	removed := 0
+	for oldPath := range existing {
+		if !seen[oldPath] {
+			if _, err := conn.Exec(`DELETE FROM tracks WHERE file_path = ?`, oldPath); err == nil {
+				removed++
+			}
+		}
+	}
+	if removed > 0 {
+		conn.Exec(`DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)`)
+		conn.Exec(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)`)
+		statusMu.Lock()
+		current.Removed = removed
+		statusMu.Unlock()
+	}
+
+	if walkErr != nil {
+		statusMu.Lock()
+		current.LastError = walkErr.Error()
+		statusMu.Unlock()
+	}
+	return indexed, walkErr
 }
 
 func probeFile(path, rootDir, fileName string) (artist, album, genre, title string, trackNum, durationMs int) {
@@ -163,7 +267,6 @@ func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline ma
 		return hash
 	}
 
-	// 1. Image locale dans le dossier
 	dir := filepath.Dir(trackPath)
 	candidates := []string{"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "Cover.jpg", "Folder.jpg"}
 	for _, name := range candidates {
@@ -178,7 +281,6 @@ func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline ma
 		}
 	}
 
-	// 2. Pochette embarquée dans le fichier audio
 	if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", trackPath, "-an", "-vcodec", "mjpeg", "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-frames:v", "1", dest).Run(); err == nil {
 		if st, err := os.Stat(dest); err == nil && st.Size() > 0 {
 			return hash
@@ -186,7 +288,6 @@ func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline ma
 		os.Remove(dest)
 	}
 
-	// 3. Fallback en ligne : MusicBrainz + Cover Art Archive
 	if !triedOnline[key] && artist != "Artiste inconnu" && album != "Album inconnu" {
 		triedOnline[key] = true
 		if downloadCoverArt(artist, album, dest) {
@@ -203,7 +304,7 @@ func downloadCoverArt(artist, album, dest string) bool {
 	if err != nil {
 		return false
 	}
-	req.Header.Set("User-Agent", "Galaxie/0.3 (https://github.com/boris22100/galaxie)")
+	req.Header.Set("User-Agent", "Galaxie/0.4 (https://github.com/boris22100/galaxie)")
 
 	resp, err := httpClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {

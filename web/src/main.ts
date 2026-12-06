@@ -350,6 +350,7 @@ async function openStatsView() {
 
 function openSettingsView() {
   openPanel('Paramètres');
+  const curQ = localStorage.getItem('galaxie-quality') || 'original';
   panelBody.innerHTML = `
     <div class="list-title">THÈME VISUEL</div>
     <div class="theme-row">
@@ -357,21 +358,53 @@ function openSettingsView() {
       <button class="pill pill-light" data-set-theme="dark">☾ Sombre</button>
       <button class="pill pill-light" data-set-theme="light">☀ Clair</button>
     </div>
+
+    <div class="list-title">QUALITÉ AUDIO (STREAMING)</div>
+    <div class="theme-row">
+      <button class="pill ${curQ === 'original' ? 'pill-dark' : 'pill-light'}" data-set-quality="original">Original (Direct Play)</button>
+      <button class="pill ${curQ === '256' ? 'pill-dark' : 'pill-light'}" data-set-quality="256">Opus 256k</button>
+      <button class="pill ${curQ === '128' ? 'pill-dark' : 'pill-light'}" data-set-quality="128">Mobile 128k</button>
+    </div>
+
     <div class="list-title">BIBLIOTHÈQUE</div>
     <div class="theme-row">
-      <button id="btn-trigger-scan" class="pill pill-dark">↻ SCANNER LA MUSIQUE</button>
+      <button id="btn-scan-inc" class="pill pill-dark">⚡ SCAN RAPIDE (INCRÉMENTAL)</button>
+      <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
     </div>
     <div id="scan-result" class="list-sub"></div>
   `;
+
   panelBody.querySelectorAll('[data-set-theme]').forEach(btn => {
     btn.addEventListener('click', () => applyTheme((btn as HTMLElement).dataset.setTheme!));
   });
-  document.getElementById('btn-trigger-scan')!.addEventListener('click', async () => {
-    const out = document.getElementById('scan-result')!;
-    out.textContent = 'Scan en cours...';
-    const res = await fetch('/api/v1/admin/scan', { method: 'POST' }).then(r => r.json());
-    out.textContent = `Terminé : ${res.tracks_indexed} pistes indexées.`;
+
+  panelBody.querySelectorAll('[data-set-quality]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const q = (btn as HTMLElement).dataset.setQuality!;
+      localStorage.setItem('galaxie-quality', q);
+      openSettingsView();
+    });
   });
+
+  const out = document.getElementById('scan-result')!;
+  const pollStatus = async () => {
+    const s = await fetch('/api/v1/admin/scan/status').then(r => r.json()).catch(() => null);
+    if (!s) return;
+    out.textContent = s.running
+      ? `Scan (${s.mode}) en cours... ${s.scanned} analysés · ${s.indexed} mis à jour · ${s.skipped} inchangés`
+      : `Dernier scan (${s.mode || 'init'}) : ${s.scanned} analysés · ${s.indexed} indexés · ${s.skipped} inchangés · ${s.removed} supprimés`;
+    if (s.running) setTimeout(pollStatus, 1000);
+  };
+
+  document.getElementById('btn-scan-inc')!.addEventListener('click', async () => {
+    await fetch('/api/v1/admin/scan', { method: 'POST' });
+    pollStatus();
+  });
+  document.getElementById('btn-scan-full')!.addEventListener('click', async () => {
+    await fetch('/api/v1/admin/scan?full=1', { method: 'POST' });
+    pollStatus();
+  });
+  pollStatus();
 }
 
 async function refreshPlaylists() {
@@ -394,7 +427,8 @@ function playQueue(tracks: Track[], index: number) {
   const t = queue[queueIdx];
   if (!t) return;
 
-  audio.src = `/api/v1/stream/${t.id}`;
+  const q = localStorage.getItem('galaxie-quality') || 'original';
+  audio.src = q === 'original' ? `/api/v1/stream/${t.id}` : `/api/v1/stream/${t.id}?format=opus&bitrate=${q}`;
   audio.play().catch(() => {});
   fetch(`/api/v1/tracks/${t.id}/play`, { method: 'POST' });
 

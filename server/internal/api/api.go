@@ -3,7 +3,9 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -61,6 +63,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
+	mux.HandleFunc("GET /api/v1/admin/scan/status", s.handleScanStatus)
 }
 
 func (s *Server) handleGlobe(w http.ResponseWriter, r *http.Request) {
@@ -314,23 +317,70 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var needsTranscode = map[string]bool{
+	"dsf": true, "wma": true, "ape": true, "aiff": true,
+}
+
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	var filePath string
-	if err := s.DB.QueryRow(`SELECT file_path FROM tracks WHERE id = ?`, id).Scan(&filePath); err != nil {
+	var filePath, format string
+	if err := s.DB.QueryRow(`SELECT file_path, format FROM tracks WHERE id = ?`, id).Scan(&filePath, &format); err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	http.ServeFile(w, r, filePath)
-}
 
-func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
-	count, err := scanner.ScanDir(s.DB, s.MusicDir, s.DataDir)
+	reqFormat := strings.ToLower(r.URL.Query().Get("format"))
+	bitrate := r.URL.Query().Get("bitrate")
+	if bitrate == "" {
+		bitrate = "192k"
+	} else if !strings.HasSuffix(bitrate, "k") {
+		bitrate += "k"
+	}
+
+	// Direct Play (HTTP Range) si format natif navigateur et aucune demande de transcodage
+	if reqFormat == "" && !needsTranscode[strings.ToLower(format)] {
+		http.ServeFile(w, r, filePath)
+		return
+	}
+
+	// Transcodage FFmpeg à la volée vers Opus (Ogg)
+	cmd := exec.CommandContext(r.Context(), "ffmpeg",
+		"-v", "quiet",
+		"-i", filePath,
+		"-vn",
+		"-c:a", "libopus",
+		"-b:a", bitrate,
+		"-f", "ogg",
+		"pipe:1",
+	)
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	writeJSON(w, map[string]any{"status": "ok", "tracks_indexed": count})
+	if err := cmd.Start(); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+
+	w.Header().Set("Content-Type", "audio/ogg")
+	w.Header().Set("Cache-Control", "no-store")
+	io.Copy(w, stdout)
+	cmd.Wait()
+}
+
+func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
+	forceFull := r.URL.Query().Get("full") == "1"
+	if scanner.GetStatus().Running {
+		writeJSON(w, scanner.GetStatus())
+		return
+	}
+	go scanner.ScanDir(s.DB, s.MusicDir, s.DataDir, forceFull)
+	writeJSON(w, map[string]any{"status": "started", "full": forceFull})
+}
+
+func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, scanner.GetStatus())
 }
 
 const trackSelect = `

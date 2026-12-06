@@ -34,7 +34,7 @@ func main() {
 	defer conn.Close()
 
 	go func() {
-		if n, err := scanner.ScanDir(conn, musicDir, dataDir); err == nil {
+		if n, err := scanner.ScanDir(conn, musicDir, dataDir, false); err == nil {
 			log.Printf("Scan initial terminé : %d pistes indexées", n)
 		}
 	}()
