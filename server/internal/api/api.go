@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/boris22100/galaxie/internal/auth"
 	"github.com/boris22100/galaxie/internal/scanner"
 )
 
@@ -42,11 +43,19 @@ type TrackDTO struct {
 	PlayCount  int    `json:"play_count"`
 }
 
+func currentUserID(r *http.Request) int64 {
+	if u := auth.UserFromContext(r.Context()); u != nil {
+		return u.ID
+	}
+	return 1
+}
+
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/globe", s.handleGlobe)
 	mux.HandleFunc("GET /api/v1/covers/{hash}", s.handleCover)
 	mux.HandleFunc("GET /api/v1/albums/{id}", s.handleAlbum)
 	mux.HandleFunc("GET /api/v1/tracks", s.handleAllTracks)
+	mux.HandleFunc("GET /api/v1/tracks/random", s.handleRandomTracks)
 	mux.HandleFunc("GET /api/v1/artists", s.handleArtists)
 	mux.HandleFunc("GET /api/v1/artists/{id}/albums", s.handleArtistAlbums)
 	mux.HandleFunc("GET /api/v1/genres", s.handleGenres)
@@ -58,13 +67,26 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/playlists", s.handlePlaylists)
 	mux.HandleFunc("POST /api/v1/playlists", s.handleCreatePlaylist)
 	mux.HandleFunc("GET /api/v1/playlists/{id}", s.handlePlaylistTracks)
+	mux.HandleFunc("DELETE /api/v1/playlists/{id}", s.handleDeletePlaylist)
 	mux.HandleFunc("POST /api/v1/playlists/{id}/tracks", s.handleAddPlaylistTrack)
+	mux.HandleFunc("DELETE /api/v1/playlists/{id}/tracks/{trackId}", s.handleRemovePlaylistTrack)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
 	mux.HandleFunc("GET /api/v1/admin/scan/status", s.handleScanStatus)
 }
+
+const trackSelectForUser = `
+	SELECT t.id, t.album_id, t.title, ar.name, al.title, al.cover_hash, t.track_num, t.duration_ms, t.format,
+	       CASE WHEN uf.track_id IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
+	       COALESCE(up.play_count, 0) AS plays
+	FROM tracks t
+	JOIN albums al ON al.id = t.album_id
+	JOIN artists ar ON ar.id = t.artist_id
+	LEFT JOIN user_favorites uf ON uf.track_id = t.id AND uf.user_id = ?
+	LEFT JOIN user_plays up ON up.track_id = t.id AND up.user_id = ?
+`
 
 func (s *Server) handleGlobe(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.Query(`
@@ -91,6 +113,7 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		http.Error(w, "invalid id", 400)
@@ -105,7 +128,7 @@ func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	rows, err := s.DB.Query(trackSelect+` WHERE t.album_id = ? ORDER BY t.disc_num, t.track_num, t.id`, id)
+	rows, err := s.DB.Query(trackSelectForUser+` WHERE t.album_id = ? ORDER BY t.disc_num, t.track_num, t.id`, uid, uid, id)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -115,7 +138,19 @@ func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAllTracks(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query(trackSelect + ` ORDER BY ar.sort_name, al.title, t.track_num LIMIT 1000`)
+	uid := currentUserID(r)
+	rows, err := s.DB.Query(trackSelectForUser+` ORDER BY ar.sort_name, al.title, t.track_num LIMIT 1000`, uid, uid)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	writeJSON(w, scanTracks(rows))
+}
+
+func (s *Server) handleRandomTracks(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	rows, err := s.DB.Query(trackSelectForUser+` ORDER BY RANDOM() LIMIT 50`, uid, uid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -199,7 +234,8 @@ func (s *Server) handleGenreAlbums(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFavorites(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query(trackSelect + ` WHERE t.is_favorite = 1 ORDER BY t.title`)
+	uid := currentUserID(r)
+	rows, err := s.DB.Query(trackSelectForUser+` WHERE uf.track_id IS NOT NULL ORDER BY uf.created_at DESC`, uid, uid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -209,19 +245,22 @@ func (s *Server) handleFavorites(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleToggleFavorite(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	_, err := s.DB.Exec(`UPDATE tracks SET is_favorite = CASE WHEN is_favorite = 1 THEN 0 ELSE 1 END WHERE id = ?`, id)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
+	uid := currentUserID(r)
+	tid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var exists int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM user_favorites WHERE user_id = ? AND track_id = ?`, uid, tid).Scan(&exists)
+	if exists > 0 {
+		_, _ = s.DB.Exec(`DELETE FROM user_favorites WHERE user_id = ? AND track_id = ?`, uid, tid)
+		writeJSON(w, map[string]any{"id": tid, "is_favorite": false})
 		return
 	}
-	var fav int
-	s.DB.QueryRow(`SELECT is_favorite FROM tracks WHERE id = ?`, id).Scan(&fav)
-	writeJSON(w, map[string]any{"id": id, "is_favorite": fav == 1})
+	_, _ = s.DB.Exec(`INSERT OR IGNORE INTO user_favorites (user_id, track_id) VALUES (?, ?)`, uid, tid)
+	writeJSON(w, map[string]any{"id": tid, "is_favorite": true})
 }
 
 func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query(trackSelect + ` WHERE t.last_played_at IS NOT NULL ORDER BY t.last_played_at DESC LIMIT 100`)
+	uid := currentUserID(r)
+	rows, err := s.DB.Query(trackSelectForUser+` WHERE up.last_played_at IS NOT NULL ORDER BY up.last_played_at DESC LIMIT 100`, uid, uid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -231,17 +270,26 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMarkPlayed(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	s.DB.Exec(`UPDATE tracks SET play_count = play_count + 1, last_played_at = CURRENT_TIMESTAMP WHERE id = ?`, id)
+	uid := currentUserID(r)
+	tid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	_, _ = s.DB.Exec(`
+		INSERT INTO user_plays (user_id, track_id, play_count, last_played_at)
+		VALUES (?, ?, 1, CURRENT_TIMESTAMP)
+		ON CONFLICT(user_id, track_id) DO UPDATE SET
+			play_count = play_count + 1,
+			last_played_at = CURRENT_TIMESTAMP
+	`, uid, tid)
 	writeJSON(w, map[string]any{"status": "ok"})
 }
 
 func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
 	rows, err := s.DB.Query(`
 		SELECT p.id, p.name, COUNT(pt.track_id)
 		FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+		WHERE p.user_id = ?
 		GROUP BY p.id ORDER BY p.name
-	`)
+	`, uid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -260,12 +308,13 @@ func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
 	var body struct{ Name string `json:"name"` }
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
 		http.Error(w, "invalid name", 400)
 		return
 	}
-	res, err := s.DB.Exec(`INSERT INTO playlists (name) VALUES (?)`, strings.TrimSpace(body.Name))
+	res, err := s.DB.Exec(`INSERT INTO playlists (user_id, name) VALUES (?, ?)`, uid, strings.TrimSpace(body.Name))
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -275,23 +324,41 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePlaylistTracks(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	uid := currentUserID(r)
+	pid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var name string
-	if err := s.DB.QueryRow(`SELECT name FROM playlists WHERE id = ?`, id).Scan(&name); err != nil {
+	if err := s.DB.QueryRow(`SELECT name FROM playlists WHERE id = ? AND user_id = ?`, pid, uid).Scan(&name); err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	rows, err := s.DB.Query(trackSelect+` JOIN playlist_tracks pt ON pt.track_id = t.id WHERE pt.playlist_id = ? ORDER BY pt.position, t.id`, id)
+	rows, err := s.DB.Query(trackSelectForUser+` JOIN playlist_tracks pt ON pt.track_id = t.id WHERE pt.playlist_id = ? ORDER BY pt.position, t.id`, uid, uid, pid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	defer rows.Close()
-	writeJSON(w, map[string]any{"id": id, "name": name, "tracks": scanTracks(rows)})
+	writeJSON(w, map[string]any{"id": pid, "name": name, "tracks": scanTracks(rows)})
+}
+
+func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	pid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	_, err := s.DB.Exec(`DELETE FROM playlists WHERE id = ? AND user_id = ?`, pid, uid)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok"})
 }
 
 func (s *Server) handleAddPlaylistTrack(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
 	pid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var owner int64
+	if err := s.DB.QueryRow(`SELECT user_id FROM playlists WHERE id = ?`, pid).Scan(&owner); err != nil || owner != uid {
+		http.Error(w, "forbidden", 403)
+		return
+	}
 	var body struct{ TrackID int64 `json:"track_id"` }
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body", 400)
@@ -305,16 +372,77 @@ func (s *Server) handleAddPlaylistTrack(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, map[string]any{"status": "ok"})
 }
 
+func (s *Server) handleRemovePlaylistTrack(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	pid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	tid, _ := strconv.ParseInt(r.PathValue("trackId"), 10, 64)
+	var owner int64
+	if err := s.DB.QueryRow(`SELECT user_id FROM playlists WHERE id = ?`, pid).Scan(&owner); err != nil || owner != uid {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	_, err := s.DB.Exec(`DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?`, pid, tid)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok"})
+}
+
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
 	var tracks, albums, artists, genres, plays int
-	s.DB.QueryRow(`SELECT COUNT(*) FROM tracks`).Scan(&tracks)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM albums`).Scan(&albums)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM artists`).Scan(&artists)
-	s.DB.QueryRow(`SELECT COUNT(DISTINCT genre) FROM albums WHERE genre != ''`).Scan(&genres)
-	s.DB.QueryRow(`SELECT COALESCE(SUM(play_count), 0) FROM tracks`).Scan(&plays)
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM tracks`).Scan(&tracks)
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM albums`).Scan(&albums)
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM artists`).Scan(&artists)
+	_ = s.DB.QueryRow(`SELECT COUNT(DISTINCT genre) FROM albums WHERE genre != ''`).Scan(&genres)
+	_ = s.DB.QueryRow(`SELECT COALESCE(SUM(play_count), 0) FROM user_plays WHERE user_id = ?`, uid).Scan(&plays)
 	writeJSON(w, map[string]any{
 		"tracks": tracks, "albums": albums, "artists": artists, "genres": genres, "total_plays": plays,
 	})
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, map[string]any{"artists": []any{}, "albums": []AlbumDTO{}, "tracks": []TrackDTO{}})
+		return
+	}
+	like := "%" + q + "%"
+
+	arRows, _ := s.DB.Query(`SELECT id, name FROM artists WHERE name LIKE ? ORDER BY sort_name LIMIT 10`, like)
+	artists := []map[string]any{}
+	if arRows != nil {
+		defer arRows.Close()
+		for arRows.Next() {
+			var id int64
+			var name string
+			if arRows.Scan(&id, &name) == nil {
+				artists = append(artists, map[string]any{"id": id, "name": name})
+			}
+		}
+	}
+
+	alRows, _ := s.DB.Query(`
+		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
+		FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		WHERE al.title LIKE ? OR ar.name LIKE ? LIMIT 12
+	`, like, like)
+	albums := []AlbumDTO{}
+	if alRows != nil {
+		defer alRows.Close()
+		albums = scanAlbums(alRows)
+	}
+
+	trRows, _ := s.DB.Query(trackSelectForUser+` WHERE t.title LIKE ? OR ar.name LIKE ? OR al.title LIKE ? LIMIT 30`, uid, uid, like, like, like)
+	tracks := []TrackDTO{}
+	if trRows != nil {
+		defer trRows.Close()
+		tracks = scanTracks(trRows)
+	}
+
+	writeJSON(w, map[string]any{"artists": artists, "albums": albums, "tracks": tracks})
 }
 
 var needsTranscode = map[string]bool{
@@ -337,13 +465,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		bitrate += "k"
 	}
 
-	// Direct Play (HTTP Range) si format natif navigateur et aucune demande de transcodage
 	if reqFormat == "" && !needsTranscode[strings.ToLower(format)] {
 		http.ServeFile(w, r, filePath)
 		return
 	}
 
-	// Transcodage FFmpeg à la volée vers Opus (Ogg)
 	cmd := exec.CommandContext(r.Context(), "ffmpeg",
 		"-v", "quiet",
 		"-i", filePath,
@@ -383,13 +509,6 @@ func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, scanner.GetStatus())
 }
 
-const trackSelect = `
-	SELECT t.id, t.album_id, t.title, ar.name, al.title, al.cover_hash, t.track_num, t.duration_ms, t.format, t.is_favorite, t.play_count
-	FROM tracks t
-	JOIN albums al ON al.id = t.album_id
-	JOIN artists ar ON ar.id = t.artist_id
-`
-
 func scanAlbums(rows *sql.Rows) []AlbumDTO {
 	res := []AlbumDTO{}
 	for rows.Next() {
@@ -416,47 +535,5 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
-}
-
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		writeJSON(w, map[string]any{"artists": []any{}, "albums": []AlbumDTO{}, "tracks": []TrackDTO{}})
-		return
-	}
-	like := "%" + q + "%"
-
-	arRows, _ := s.DB.Query(`SELECT id, name FROM artists WHERE name LIKE ? ORDER BY sort_name LIMIT 10`, like)
-	artists := []map[string]any{}
-	if arRows != nil {
-		defer arRows.Close()
-		for arRows.Next() {
-			var id int64
-			var name string
-			if arRows.Scan(&id, &name) == nil {
-				artists = append(artists, map[string]any{"id": id, "name": name})
-			}
-		}
-	}
-
-	alRows, _ := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash
-		FROM albums al JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.title LIKE ? OR ar.name LIKE ? LIMIT 12
-	`, like, like)
-	albums := []AlbumDTO{}
-	if alRows != nil {
-		defer alRows.Close()
-		albums = scanAlbums(alRows)
-	}
-
-	trRows, _ := s.DB.Query(trackSelect+` WHERE t.title LIKE ? OR ar.name LIKE ? OR al.title LIKE ? LIMIT 30`, like, like, like)
-	tracks := []TrackDTO{}
-	if trRows != nil {
-		defer trRows.Close()
-		tracks = scanTracks(trRows)
-	}
-
-	writeJSON(w, map[string]any{"artists": artists, "albums": albums, "tracks": tracks})
+	_ = json.NewEncoder(w).Encode(v)
 }

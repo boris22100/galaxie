@@ -199,7 +199,7 @@ function openPanel(title: string) {
   panel.classList.remove('hidden');
 }
 
-function renderTrackList(tracks: Track[], headerHtml = '') {
+function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number) {
   if (headerHtml) {
     const div = document.createElement('div');
     div.innerHTML = headerHtml;
@@ -213,6 +213,9 @@ function renderTrackList(tracks: Track[], headerHtml = '') {
     const row = document.createElement('div');
     row.className = 'list-row';
     const dur = t.duration_ms ? `${Math.floor(t.duration_ms / 60000)}:${String(Math.floor((t.duration_ms % 60000) / 1000)).padStart(2, '0')}` : '';
+    const extraBtn = playlistId
+      ? `<button class="icon-btn btn-rm-pl" title="Retirer de la playlist">✕</button>`
+      : `<button class="icon-btn btn-pl" title="Ajouter à une playlist">＋</button>`;
     row.innerHTML = `
       <div class="list-meta">
         <div class="list-title">${t.track_num ? t.track_num + '. ' : ''}${t.title}</div>
@@ -220,7 +223,7 @@ function renderTrackList(tracks: Track[], headerHtml = '') {
       </div>
       <div>
         <button class="icon-btn btn-fav-star ${t.is_favorite ? 'active' : ''}" data-track-fav="${t.id}" title="Favori">${t.is_favorite ? '★' : '☆'}</button>
-        <button class="icon-btn btn-pl" title="Ajouter à une playlist">＋</button>
+        ${extraBtn}
       </div>
     `;
     row.querySelector('.list-meta')!.addEventListener('click', () => playQueue(tracks, idx));
@@ -228,16 +231,15 @@ function renderTrackList(tracks: Track[], headerHtml = '') {
       e.stopPropagation();
       await toggleFavorite(t);
     });
-    row.querySelector('.btn-pl')!.addEventListener('click', async (e) => {
+    row.querySelector('.btn-pl')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!playlistsCache.length) return alert('Crée d’abord une playlist dans le menu (+).');
-      const choice = prompt('ID de la playlist :\n' + playlistsCache.map(p => `${p.id}: ${p.name}`).join('\n'));
-      if (choice) {
-        await fetch(`/api/v1/playlists/${choice}/tracks`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ track_id: t.id })
-        });
-      }
+      openAddToPlaylistModal(t);
+    });
+    row.querySelector('.btn-rm-pl')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await fetch(`/api/v1/playlists/${playlistId}/tracks/${t.id}`, { method: 'DELETE' });
+      refreshPlaylists();
+      openPlaylistTracks(playlistId!);
     });
     panelBody.appendChild(row);
   });
@@ -331,7 +333,15 @@ async function openPlaylistsOrbit() {
 async function openPlaylistTracks(id: number) {
   const data = await fetch(`/api/v1/playlists/${id}`).then(r => r.json());
   openPanel(`Playlist : ${data.name}`);
-  renderTrackList(data.tracks);
+  const header = `<div class="theme-row" style="margin:0 0 10px"><button id="btn-del-pl" class="pill pill-light">✕ SUPPRIMER LA PLAYLIST</button></div>`;
+  renderTrackList(data.tracks, header, id);
+  document.getElementById('btn-del-pl')?.addEventListener('click', () => {
+    openConfirmModal(`Supprimer la playlist "${data.name}" ?`, async () => {
+      await fetch(`/api/v1/playlists/${id}`, { method: 'DELETE' });
+      panel.classList.add('hidden');
+      refreshPlaylists();
+    });
+  });
 }
 
 async function openStatsView() {
@@ -442,8 +452,12 @@ function playQueue(tracks: Track[], index: number) {
   playerBar.classList.remove('hidden');
 }
 
-function togglePlayPause() {
-  if (!audio.src) return;
+async function togglePlayPause() {
+  if (!audio.src) {
+    const tracks: Track[] = await fetch('/api/v1/tracks/random').then(r => r.json()).catch(() => []);
+    if (tracks.length) playQueue(tracks, 0);
+    return;
+  }
   if (audio.paused) audio.play().catch(() => {});
   else audio.pause();
 }
@@ -495,14 +509,8 @@ btnHome.addEventListener('click', showGlobe);
 document.getElementById('btn-close-drawer')!.addEventListener('click', () => drawer.classList.add('hidden'));
 document.getElementById('btn-close-panel')!.addEventListener('click', () => panel.classList.add('hidden'));
 
-document.getElementById('btn-new-playlist')!.addEventListener('click', async () => {
-  const name = prompt('Nom de la nouvelle playlist :');
-  if (!name) return;
-  await fetch('/api/v1/playlists', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name })
-  });
-  refreshPlaylists();
+document.getElementById('btn-new-playlist')!.addEventListener('click', () => {
+  openCreatePlaylistModal();
 });
 
 drawer.querySelectorAll('[data-nav]').forEach(btn => {
@@ -868,24 +876,132 @@ async function renderAdminUsers() {
     const delBtn = u.id !== currentUser?.id ? `<button class="icon-btn" data-del-uid="${u.id}" title="Supprimer">✕</button>` : '';
     row.innerHTML = `<div class="list-title">${u.username} <span class="list-sub">(${u.role})</span></div>${delBtn}`;
     row.querySelector('[data-del-uid]')?.addEventListener('click', async () => {
-      if (!confirm(`Supprimer l'utilisateur ${u.username} ?`)) return;
-      await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
-      renderAdminUsers();
+      openConfirmModal(`Supprimer l'utilisateur "${u.username}" ?`, async () => {
+        await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
+        renderAdminUsers();
+      });
     });
     list.appendChild(row);
   });
 
-  document.getElementById('btn-add-user')?.addEventListener('click', async () => {
-    const username = prompt('Identifiant du nouvel utilisateur :');
-    if (!username) return;
-    const password = prompt('Mot de passe (8 caractères minimum) :');
-    if (!password || password.length < 8) return alert('Mot de passe trop court (8 caractères min.)');
-    const resp = await fetch('/api/v1/auth/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, role: 'user' })
+  document.getElementById('btn-add-user')?.addEventListener('click', () => {
+    openCreateUserModal();
+  });
+}
+
+// --- v0.2.0 : Modales intégrées au thème ---
+const modalOverlay = document.getElementById('modal-overlay')!;
+const modalTitle = document.getElementById('modal-title')!;
+const modalBody = document.getElementById('modal-body')!;
+const modalActions = document.getElementById('modal-actions')!;
+
+function closeModal() {
+  modalOverlay.classList.add('hidden');
+  modalBody.innerHTML = '';
+  modalActions.innerHTML = '';
+}
+document.getElementById('modal-close')!.addEventListener('click', closeModal);
+modalOverlay.addEventListener('click', (e) => { if (e.target === modalOverlay) closeModal(); });
+
+function openConfirmModal(message: string, onConfirm: () => Promise<void> | void) {
+  modalTitle.textContent = 'CONFIRMATION';
+  modalBody.innerHTML = `<div class="list-title">${message}</div>`;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">CONFIRMER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    await onConfirm();
+    closeModal();
+  });
+}
+
+function openCreatePlaylistModal() {
+  modalTitle.textContent = 'NOUVELLE PLAYLIST';
+  modalBody.innerHTML = `<input id="m-pl-name" class="search-input" type="text" placeholder="Nom de la playlist..." />`;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">CRÉER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+  const input = document.getElementById('m-pl-name') as HTMLInputElement;
+  input.focus();
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    const name = input.value.trim();
+    if (!name) return;
+    await fetch('/api/v1/playlists', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name })
     });
-    if (!resp.ok) alert(await resp.text());
-    else renderAdminUsers();
+    await refreshPlaylists();
+    closeModal();
+  });
+}
+
+function openAddToPlaylistModal(track: Track) {
+  modalTitle.textContent = 'AJOUTER À UNE PLAYLIST';
+  if (!playlistsCache.length) {
+    modalBody.innerHTML = `<div class="list-sub">Aucune playlist pour le moment.</div>`;
+    modalActions.innerHTML = `<button id="m-new" class="pill pill-dark">＋ CRÉER UNE PLAYLIST</button>`;
+    modalOverlay.classList.remove('hidden');
+    document.getElementById('m-new')!.addEventListener('click', () => { closeModal(); openCreatePlaylistModal(); });
+    return;
+  }
+  modalBody.innerHTML = `<div class="list-sub">${track.artist} — ${track.title}</div>`;
+  playlistsCache.forEach(p => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.innerHTML = `<div class="list-title">${p.name}</div><div class="list-sub">${p.track_count} titres</div>`;
+    row.addEventListener('click', async () => {
+      await fetch(`/api/v1/playlists/${p.id}/tracks`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ track_id: track.id })
+      });
+      await refreshPlaylists();
+      closeModal();
+    });
+    modalBody.appendChild(row);
+  });
+  modalActions.innerHTML = `<button id="m-cancel" class="pill pill-light">FERMER</button>`;
+  modalOverlay.classList.remove('hidden');
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+}
+
+function openCreateUserModal() {
+  modalTitle.textContent = 'NOUVEL UTILISATEUR';
+  modalBody.innerHTML = `
+    <input id="m-u-name" class="search-input" type="text" placeholder="Identifiant" />
+    <input id="m-u-pass" class="search-input" type="password" placeholder="Mot de passe (8 caractères min.)" />
+    <div id="m-u-err" class="auth-error"></div>
+  `;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">CRÉER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+  const uIn = document.getElementById('m-u-name') as HTMLInputElement;
+  const pIn = document.getElementById('m-u-pass') as HTMLInputElement;
+  const errEl = document.getElementById('m-u-err')!;
+  uIn.focus();
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    errEl.textContent = '';
+    if (uIn.value.trim().length < 2 || pIn.value.length < 8) {
+      errEl.textContent = 'Identifiant (min 2) et mot de passe (min 8) requis.';
+      return;
+    }
+    const resp = await fetch('/api/v1/auth/users', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uIn.value.trim(), password: pIn.value, role: 'user' })
+    });
+    if (!resp.ok) {
+      errEl.textContent = await resp.text();
+      return;
+    }
+    closeModal();
+    renderAdminUsers();
   });
 }

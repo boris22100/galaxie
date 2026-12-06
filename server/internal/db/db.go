@@ -76,7 +76,8 @@ func migrate(conn *sql.DB) error {
 
 	CREATE TABLE IF NOT EXISTS playlists (
 		id         INTEGER PRIMARY KEY,
-		name       TEXT NOT NULL UNIQUE,
+		user_id    INTEGER NOT NULL DEFAULT 1,
+		name       TEXT NOT NULL,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 
@@ -87,8 +88,24 @@ func migrate(conn *sql.DB) error {
 		PRIMARY KEY (playlist_id, track_id)
 	);
 
+	CREATE TABLE IF NOT EXISTS user_favorites (
+		user_id    INTEGER NOT NULL,
+		track_id   INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (user_id, track_id)
+	);
+
+	CREATE TABLE IF NOT EXISTS user_plays (
+		user_id        INTEGER NOT NULL,
+		track_id       INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+		play_count     INTEGER NOT NULL DEFAULT 1,
+		last_played_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (user_id, track_id)
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id, disc_num, track_num);
 	CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
+	CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id);
 	`
 	if _, err := conn.Exec(schema); err != nil {
 		return err
@@ -98,6 +115,7 @@ func migrate(conn *sql.DB) error {
 		`ALTER TABLE tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN last_played_at DATETIME`,
+		`ALTER TABLE playlists ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1`,
 	}
 	for _, q := range alters {
 		_, _ = conn.Exec(q)

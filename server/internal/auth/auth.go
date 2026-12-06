@@ -36,6 +36,12 @@ type Service struct {
 	DB *sql.DB
 }
 
+
+func UserFromContext(ctx context.Context) *User {
+	u, _ := ctx.Value(userCtxKey).(*User)
+	return u
+}
+
 func NewService(db *sql.DB) *Service {
 	return &Service{DB: db}
 }

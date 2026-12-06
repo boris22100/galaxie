@@ -266,3 +266,27 @@ html, body {
 }
 .auth-btn { width: 100%; padding: 12px; margin-top: 4px; }
 .auth-error { color: #f87171; font-size: 12px; min-height: 16px; text-align: center; }
+
+/* Modales intégrées */
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.modal-card {
+  width: min(400px, 94vw);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex; flex-direction: column; gap: 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.4);
+}
+.modal-header {
+  display: flex; justify-content: space-between; align-items: center;
+  font-weight: bold; letter-spacing: 0.08em;
+}
+.modal-body { display: flex; flex-direction: column; gap: 10px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
