@@ -98,3 +98,13 @@ Au premier lancement, ouvre `http://localhost:8010` (ou ton domaine derrière re
 
 * **v0.4.0** : Applications Desktop & Mobile natives (**Tauri v2**) avec connexion au serveur distant par Bearer Token et raccourcis globaux.
 * **Futur** : Connecteurs de bibliothèques externes (OpenSubsonic / Jellyfin).
+
+## Applications natives (Desktop & Android)
+
+Les clients natifs **Tauri v2** sont disponibles dans les [GitHub Releases](https://github.com/boris22100/galaxie/releases/latest) :
+
+* **Windows** : installateur `.exe` (NSIS) ou `.msi`
+* **Linux** : `.AppImage` ou `.deb`
+* **Android** : `.apk` signé (`aarch64`)
+
+> **Version minimale du serveur :** `v0.3.8` ou supérieure (requise pour la gestion CORS avec `crossOrigin="anonymous"` sur le flux audio Web Audio API).

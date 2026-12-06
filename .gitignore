@@ -13,3 +13,5 @@ server/web/dist/*
 *.db-shm
 .DS_Store
 web/public/icon-*.png
+desktop/src-tauri/gen/
+desktop/node_modules/
