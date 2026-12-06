@@ -37,6 +37,7 @@ const playerSeek = document.getElementById('player-seek') as HTMLInputElement;
 const btnPlayerPlay = document.getElementById('btn-player-play')!;
 const btnPlayerFav = document.getElementById('btn-player-fav')!;
 const audio = document.getElementById('audio-player') as HTMLAudioElement;
+audio.crossOrigin = 'anonymous';
 
 // --- Three.js Setup ---
 const scene = new THREE.Scene();
@@ -1348,6 +1349,7 @@ function openEditAlbumModal(album: Album) {
 
 // --- v0.3.3 : Préchargement de la piste suivante ---
 const preloadAudio = new Audio();
+preloadAudio.crossOrigin = 'anonymous';
 preloadAudio.preload = 'auto';
 let preloadedTrackId = -1;
 
