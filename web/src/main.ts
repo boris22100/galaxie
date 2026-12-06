@@ -472,7 +472,8 @@ function playQueue(tracks: Track[], index: number) {
   if (!t) return;
 
   const q = localStorage.getItem('galaxie-quality') || 'original';
-  audio.src = q === 'original' ? `/api/v1/stream/${t.id}` : `/api/v1/stream/${t.id}?format=opus&bitrate=${q}`;
+  seekOffset = 0;
+  audio.src = buildStreamUrl(t, 0);
   audio.play().catch(() => {});
   fetch(`/api/v1/tracks/${t.id}/play`, { method: 'POST' });
 
@@ -514,7 +515,7 @@ audio.addEventListener('timeupdate', () => {
 
 playerSeek.addEventListener('input', () => {
   if (audio.duration) {
-    audio.currentTime = (Number(playerSeek.value) / 100) * audio.duration;
+    seekTo((Number(playerSeek.value) / 100) * getEffectiveDuration());
   }
 });
 
@@ -669,7 +670,7 @@ if ('mediaSession' in navigator) {
     if (details.seekTime != null && audio.duration) audio.currentTime = details.seekTime;
   });
   navigator.mediaSession.setActionHandler('seekbackward', () => {
-    audio.currentTime = Math.max(0, audio.currentTime - 10);
+    seekTo(getEffectiveTime() - 10);
   });
   navigator.mediaSession.setActionHandler('seekforward', () => {
     if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + 10);
@@ -813,7 +814,7 @@ window.addEventListener('keydown', (e) => {
     else if (audio.duration) audio.currentTime = Math.min(audio.duration, audio.currentTime + 10);
   } else if (e.key === 'ArrowLeft') {
     if (e.shiftKey && queueIdx > 0) playQueue(queue, queueIdx - 1);
-    else audio.currentTime = Math.max(0, audio.currentTime - 10);
+    else seekTo(getEffectiveTime() - 10);
   }
 });
 
@@ -1114,7 +1115,7 @@ async function openLyricsView() {
       p.className = 'lyric-line';
       p.dataset.lidx = String(i);
       p.textContent = l.text;
-      p.addEventListener('click', () => { audio.currentTime = l.time; });
+      p.addEventListener('click', () => { seekTo(l.time); });
       box.appendChild(p);
     });
     panelBody.innerHTML = '';
@@ -1128,7 +1129,7 @@ async function openLyricsView() {
 
 function syncActiveLyric() {
   if (!activeLyrics.length || !document.getElementById('lyrics-box')) return;
-  const now = audio.currentTime;
+  const now = getEffectiveTime();
   let activeIdx = -1;
   for (let i = 0; i < activeLyrics.length; i++) {
     if (activeLyrics[i].time <= now) activeIdx = i;
@@ -1301,7 +1302,8 @@ preloadAudio.preload = 'auto';
 let preloadedTrackId = -1;
 
 audio.addEventListener('timeupdate', () => {
-  if (!audio.duration || audio.duration - audio.currentTime > 15) return;
+  const effDur = getEffectiveDuration();
+  if (!effDur || effDur - getEffectiveTime() > 15) return;
   const nextTrack = queue[queueIdx + 1];
   if (!nextTrack || preloadedTrackId === nextTrack.id) return;
   preloadedTrackId = nextTrack.id;
@@ -1337,4 +1339,60 @@ async function renderUserSessions() {
     });
     list.appendChild(row);
   });
+}
+
+// --- v0.3.8 : Seek avec offset sur piste transcodée ---
+const TRANSCODED_EXTS = new Set(['dsf', 'wma', 'ape', 'aiff']);
+let seekOffset = 0;
+
+function isCurrentTrackTranscoded(): boolean {
+  const t = queue[queueIdx];
+  if (!t) return false;
+  const q = localStorage.getItem('galaxie-quality') || 'original';
+  return q !== 'original' || TRANSCODED_EXTS.has((t.format || '').toLowerCase());
+}
+
+function getEffectiveDuration(): number {
+  const t = queue[queueIdx];
+  if (isCurrentTrackTranscoded() && t && t.duration_ms > 0) {
+    return t.duration_ms / 1000;
+  }
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    return audio.duration;
+  }
+  return t && t.duration_ms > 0 ? t.duration_ms / 1000 : 0;
+}
+
+function getEffectiveTime(): number {
+  return seekOffset + (audio.currentTime || 0);
+}
+
+function buildStreamUrl(track: Track, startSec = 0): string {
+  const q = localStorage.getItem('galaxie-quality') || 'original';
+  const params = new URLSearchParams();
+  if (q !== 'original') {
+    params.set('format', 'opus');
+    params.set('bitrate', q);
+  }
+  if (startSec > 0) {
+    params.set('start', startSec.toFixed(2));
+  }
+  const qs = params.toString();
+  return `/api/v1/stream/${track.id}${qs ? '?' + qs : ''}`;
+}
+
+function seekTo(targetSec: number) {
+  const t = queue[queueIdx];
+  if (!t) return;
+  const dur = getEffectiveDuration();
+  const clamped = Math.max(0, dur > 0 ? Math.min(targetSec, dur - 0.5) : targetSec);
+  if (isCurrentTrackTranscoded()) {
+    const wasPaused = audio.paused;
+    seekOffset = clamped;
+    audio.src = buildStreamUrl(t, clamped);
+    if (!wasPaused) audio.play().catch(() => {});
+  } else {
+    seekOffset = 0;
+    audio.currentTime = clamped;
+  }
 }
