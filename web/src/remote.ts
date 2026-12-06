@@ -2,7 +2,13 @@ const KEY_SERVER = 'galaxie-server-url';
 const KEY_TOKEN = 'galaxie-auth-token';
 
 export function isNativeApp(): boolean {
-  return '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+  return (
+    '__TAURI_INTERNALS__' in window ||
+    '__TAURI__' in window ||
+    window.location.protocol === 'tauri:' ||
+    window.location.hostname === 'tauri.localhost' ||
+    window.location.hostname.endsWith('.tauri.localhost')
+  );
 }
 
 export function getServerUrl(): string {
