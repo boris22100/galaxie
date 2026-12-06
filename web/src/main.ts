@@ -292,7 +292,7 @@ async function toggleFavorite(track: Track) {
 }
 
 function syncPlayerFavUI(isFav: boolean) {
-  btnPlayerFav.textContent = isFav ? '★' : '☆';
+  btnPlayerFav.innerHTML = isFav ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
   btnPlayerFav.classList.toggle('active', isFav);
 }
 
@@ -419,7 +419,7 @@ function openSettingsView() {
   `;
 
   panelBody.querySelectorAll('[data-set-theme]').forEach(btn => {
-    btn.addEventListener('click', () => applyTheme((btn as HTMLElement).dataset.setTheme!));
+    btn.addEventListener('click', () => { applyTheme((btn as HTMLElement).dataset.setTheme!); openSettingsView(); });
   });
 
   panelBody.querySelectorAll('[data-set-quality]').forEach(btn => {
@@ -499,13 +499,13 @@ async function togglePlayPause() {
 
 audio.addEventListener('play', () => {
   btnPlay.textContent = 'PAUSE ❚❚';
-  btnPlayerPlay.textContent = '❚❚';
+  btnPlayerPlay.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
   playerDisc.classList.add('spinning');
 });
 
 audio.addEventListener('pause', () => {
   btnPlay.textContent = 'ÉCOUTER ▶';
-  btnPlayerPlay.textContent = '▶';
+  btnPlayerPlay.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   playerDisc.classList.remove('spinning');
 });
 
@@ -721,7 +721,7 @@ btnShuffle.addEventListener('click', () => {
 
 btnRepeat.addEventListener('click', () => {
   repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
-  btnRepeat.textContent = repeatMode === 'one' ? '🔂' : '🔁';
+  btnRepeat.innerHTML = repeatMode === 'one' ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></svg>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>';
   btnRepeat.classList.toggle('active', repeatMode !== 'off');
 });
 

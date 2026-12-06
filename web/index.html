@@ -93,15 +93,15 @@
       </div>
 
       <div class="player-controls">
-        <button id="btn-shuffle" class="icon-btn" title="Aléatoire">🔀</button>
-        <button id="btn-prev" class="icon-btn" title="Piste précédente">⏮</button>
-        <button id="btn-player-play" class="pill pill-dark btn-play-circle" title="Lecture / Pause (Espace)">▶</button>
-        <button id="btn-next" class="icon-btn" title="Piste suivante">⏭</button>
-        <button id="btn-repeat" class="icon-btn" title="Répéter">🔁</button>
-        <button id="btn-player-fav" class="icon-btn btn-fav-star" title="Favori">☆</button>
-        <button id="btn-lyrics" class="icon-btn" title="Paroles">🎤</button>
-        <button id="btn-eq" class="icon-btn" title="Égaliseur">🎛</button>
-        <button id="btn-queue" class="icon-btn" title="File d’attente">☰</button>
+        <button id="btn-shuffle" class="icon-btn" title="Aléatoire" aria-label="Aléatoire"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg></button>
+        <button id="btn-prev" class="icon-btn" title="Piste précédente" aria-label="Piste précédente"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
+        <button id="btn-player-play" class="pill pill-dark btn-play-circle" title="Lecture / Pause (Espace)" aria-label="Lecture / Pause"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+        <button id="btn-next" class="icon-btn" title="Piste suivante" aria-label="Piste suivante"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
+        <button id="btn-repeat" class="icon-btn" title="Répéter" aria-label="Répéter"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></button>
+        <button id="btn-player-fav" class="icon-btn btn-fav-star" title="Favori" aria-label="Favori"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
+        <button id="btn-lyrics" class="icon-btn" title="Paroles" aria-label="Paroles"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
+        <button id="btn-eq" class="icon-btn" title="Égaliseur" aria-label="Égaliseur"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg></button>
+        <button id="btn-queue" class="icon-btn" title="File d’attente" aria-label="File d’attente"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>
         <input id="player-volume" type="range" min="0" max="1" step="0.05" value="1" class="player-volume" title="Volume" />
       </div>
     </div>
