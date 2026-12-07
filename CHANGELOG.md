@@ -4,6 +4,14 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.6] - 2026-12-07
+
+### Ajouté
+- **Windows Taskbar Media Controls** : boutons natifs *Précédent / Lecture-Pause / Suivant* sous la miniature de la barre des tâches (`ITaskbarList3::ThumbBarAddButtons`) et affichage du titre en cours dans l'en-tête de fenêtre.
+- **Android Background Audio & Lock-Screen Player** : demande runtime `POST_NOTIFICATIONS` (Android 13+), maintien de la WebView active en arrière-plan, `PARTIAL_WAKE_LOCK` dans `MediaPlaybackService` et affichage de la pochette d'album sur l'écran de verrouillage.
+
+---
+
 ## [0.8.5] - 2026-12-07
 
 ### Ajouté

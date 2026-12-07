@@ -3213,16 +3213,45 @@ async function loadSettingsShares() {
 }
 
 // --- v0.8.5 : Pont Android MediaSession (Foreground Service & écran verrouillé) ---
+let lastSyncedCoverUrl = '';
 function syncAndroidMedia(track?: Track, playing?: boolean) {
-  const bridge = (window as any).GalaxieAndroid;
-  if (!bridge?.updateMedia) return;
   const title = track?.title || (document.getElementById('player-title')?.textContent ?? 'Galaxie');
   const artist = track ? `${track.artist} — ${track.album}` : (document.getElementById('player-artist')?.textContent ?? '');
   const isPlaying = typeof playing === 'boolean' ? playing : !document.querySelector('audio')?.paused;
+  if (track?.album_id) {
+    lastSyncedCoverUrl = `${window.location.origin}/api/v1/albums/${track.album_id}/cover`;
+  }
+
+  // Titre fenêtre Desktop (comme Tidal dans la miniature Windows)
+  const invoke = (window as any).__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function' && title && title !== 'Galaxie') {
+    invoke('set_window_title', { title: `${title} — ${artist} · Galaxie` }).catch(() => {});
+  }
+
+  // Pont Android MediaSession
+  const bridge = (window as any).GalaxieAndroid;
+  if (!bridge?.updateMedia) return;
   try {
-    bridge.updateMedia(title, artist, !!isPlaying);
+    bridge.updateMedia(title, artist, lastSyncedCoverUrl, !!isPlaying);
   } catch {}
 }
+
+// Synchroniser Android / Desktop sur les événements play/pause natifs de <audio>
+(() => {
+  const bindAudioSync = () => {
+    const aud = document.querySelector('audio');
+    if (!aud || (aud as any).__galaxieSyncBound) return;
+    (aud as any).__galaxieSyncBound = true;
+    aud.addEventListener('play', () => syncAndroidMedia(undefined, true));
+    aud.addEventListener('pause', () => syncAndroidMedia(undefined, false));
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bindAudioSync);
+  } else {
+    bindAudioSync();
+  }
+  setTimeout(bindAudioSync, 1500);
+})();
 
 window.addEventListener('galaxie-android-media', (ev: Event) => {
   const act = (ev as CustomEvent<string>).detail;

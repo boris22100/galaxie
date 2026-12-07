@@ -1,5 +1,19 @@
+#[cfg(target_os = "windows")]
+mod win_thumbbar;
+
 use tauri::Emitter;
 use tauri_plugin_notification::NotificationExt;
+
+#[tauri::command]
+fn set_window_title(app: tauri::AppHandle, title: String) {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.set_title(&title);
+        }
+    }
+}
 
 #[tauri::command]
 fn notify_track(app: tauri::AppHandle, title: String, artist: String) {
@@ -15,7 +29,7 @@ fn notify_track(app: tauri::AppHandle, title: String, artist: String) {
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![notify_track]);
+        .invoke_handler(tauri::generate_handler![notify_track, set_window_title]);
 
     #[cfg(desktop)]
     {
@@ -98,6 +112,8 @@ pub fn run() {
                     tray = tray.icon(icon.clone());
                 }
                 let _ = tray.build(app)?;
+                #[cfg(target_os = "windows")]
+                win_thumbbar::attach(app.handle());
                 Ok(())
             })
             .on_window_event(|window, event| {
