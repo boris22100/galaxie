@@ -55,8 +55,8 @@ jobs:
         working-directory: desktop
         run: |
           npm install
-          npx tauri icon src-tauri/icons/app-icon.png
           npx tauri android init --ci
+          npx tauri icon src-tauri/icons/app-icon.png
 
       - name: Apply Android System Bars Insets (Status & Nav bar)
         run: |
