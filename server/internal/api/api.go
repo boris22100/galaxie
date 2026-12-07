@@ -94,8 +94,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 }
 
 const trackSelectForUser = `
-	SELECT t.id, t.album_id, t.title, ar.name, al.title, al.cover_hash, t.track_num, t.duration_ms, t.format,
-		       t.sample_rate, t.bit_depth,
+	SELECT t.id, t.album_id, t.title, ar.name, al.title, al.cover_hash, t.track_num, t.disc_num, t.duration_ms, t.format,
+	       t.sample_rate, t.bit_depth, t.replaygain_db,
 	       CASE WHEN uf.track_id IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
 	       COALESCE(up.play_count, 0) AS plays
 	FROM tracks t
@@ -550,9 +550,11 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 	for rows.Next() {
 		var t TrackDTO
 		var fav int
-		if rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DiscNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &t.ReplayGainDb, &fav, &t.PlayCount) == nil {
+		if err := rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DiscNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &t.ReplayGainDb, &fav, &t.PlayCount); err == nil {
 			t.IsFavorite = fav == 1
 			res = append(res, t)
+		} else {
+			fmt.Fprintf(os.Stderr, "scanTracks error: %v\n", err)
 		}
 	}
 	return res
