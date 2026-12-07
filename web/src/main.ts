@@ -323,8 +323,9 @@ function formatAudioSpecs(t: Track): string {
     const khz = t.sample_rate % 1000 === 0 ? `${t.sample_rate / 1000} kHz` : `${(t.sample_rate / 1000).toFixed(1)} kHz`;
     parts.push(khz);
   }
-  const isHiRes = (t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000);
+  const isHiRes = Boolean((t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000));
   const label = parts.join(' · ');
+  if (!label) return '';
   return isHiRes ? `<span class="hires-badge">HI-RES</span> ${label}` : label;
 }
 

@@ -57,6 +57,7 @@ type ffprobeStream struct {
 	SampleRate    string `json:"sample_rate"`
 	BitsPerSample int    `json:"bits_per_sample"`
 	BitsPerRaw    string `json:"bits_per_raw_sample"`
+	SampleFmt     string `json:"sample_fmt"`
 }
 
 type ffprobeOutput struct {
