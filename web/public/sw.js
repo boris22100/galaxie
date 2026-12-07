@@ -1,4 +1,4 @@
-const CACHE_NAME = 'galaxie-v0.7.1';
+const CACHE_NAME = 'galaxie-v0.7.2';
 const COVER_CACHE = 'galaxie-covers-v1';
 const OFFLINE_AUDIO_CACHE = 'galaxie-offline-audio-v1';
 const OFFLINE_API_CACHE = 'galaxie-offline-api-v1';
@@ -65,6 +65,7 @@ self.addEventListener('fetch', (event) => {
 
   // 1. Streaming audio : servir depuis le cache hors-ligne si téléchargé (avec support Range 206)
   if (url.pathname.startsWith('/api/v1/stream/')) {
+    if (url.searchParams.get('dl') === '1') return;
     event.respondWith(
       caches.open(OFFLINE_AUDIO_CACHE).then(async (cache) => {
         const canonicalReq = new Request(url.origin + url.pathname);

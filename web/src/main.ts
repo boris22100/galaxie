@@ -179,19 +179,118 @@ function isTrackCachedOffline(trackId: number): boolean {
   return Boolean(getOfflineTracksMap()[String(trackId)]);
 }
 
+const OFFLINE_QUALITY_KEY = 'galaxie-offline-quality';
+const SYNC_QUEUE_KEY = 'galaxie-sync-queue-v1';
+
+interface PendingSyncAction {
+  type: 'play' | 'favorite';
+  trackId: number;
+  ts: number;
+}
+
+function getOfflineQuality(): string {
+  return localStorage.getItem(OFFLINE_QUALITY_KEY) || 'original';
+}
+
+function getSyncQueue(): PendingSyncAction[] {
+  try {
+    return JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveSyncQueue(items: PendingSyncAction[]) {
+  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(items));
+}
+
+function enqueueSyncAction(type: 'play' | 'favorite', trackId: number) {
+  const items = getSyncQueue();
+  if (type === 'favorite') {
+    const idx = items.findIndex(x => x.type === 'favorite' && x.trackId === trackId);
+    if (idx >= 0) {
+      items.splice(idx, 1);
+      saveSyncQueue(items);
+      return;
+    }
+  }
+  items.push({ type, trackId, ts: Date.now() });
+  saveSyncQueue(items);
+}
+
+async function flushSyncQueue(showFeedback = true) {
+  if (!navigator.onLine) return;
+  const items = getSyncQueue();
+  if (!items.length) return;
+  const remaining: PendingSyncAction[] = [];
+  let synced = 0;
+
+  for (const item of items) {
+    try {
+      const endpoint = item.type === 'play'
+        ? `/api/v1/tracks/${item.trackId}/play`
+        : `/api/v1/tracks/${item.trackId}/favorite`;
+      const res = await fetch(endpoint, { method: 'POST' });
+      if (res.ok) synced++;
+      else remaining.push(item);
+    } catch {
+      remaining.push(item);
+    }
+  }
+  saveSyncQueue(remaining);
+  if (synced > 0 && showFeedback) {
+    showToast(`✓ ${synced} action(s) hors-ligne synchronisée(s)`);
+  }
+}
+
+function recordTrackPlay(trackId: number) {
+  if (!navigator.onLine) {
+    enqueueSyncAction('play', trackId);
+    return;
+  }
+  fetch(`/api/v1/tracks/${trackId}/play`, { method: 'POST' })
+    .then(r => { if (!r.ok) enqueueSyncAction('play', trackId); })
+    .catch(() => enqueueSyncAction('play', trackId));
+}
+
+const offlineBadgeEl = document.getElementById('offline-badge');
+function updateNetworkBadge() {
+  const isOffline = !navigator.onLine;
+  offlineBadgeEl?.classList.toggle('hidden', !isOffline);
+  if (!isOffline) {
+    flushSyncQueue(true);
+  }
+}
+window.addEventListener('online', () => {
+  updateNetworkBadge();
+  showToast('Connexion rétablie');
+});
+window.addEventListener('offline', () => {
+  updateNetworkBadge();
+  showToast('Mode hors-ligne actif');
+});
+updateNetworkBadge();
+
 async function cacheTracksOffline(tracks: Track[], onProgress?: (done: number, total: number) => void) {
   if (!('caches' in window) || !tracks.length) return;
   const audioCache = await caches.open(OFFLINE_AUDIO_CACHE);
   const coverCache = await caches.open('galaxie-covers-v1');
   const map = getOfflineTracksMap();
+  const offlineQ = getOfflineQuality();
   let done = 0;
 
   for (const t of tracks) {
     try {
-      const streamUrl = mediaUrl(`/api/v1/stream/${t.id}`);
-      const res = await fetch(streamUrl);
+      const canonicalUrl = mediaUrl(`/api/v1/stream/${t.id}`);
+      const dlParams = new URLSearchParams({ dl: '1' });
+      if (offlineQ !== 'original') {
+        dlParams.set('format', 'opus');
+        dlParams.set('bitrate', offlineQ);
+      }
+      const downloadUrl = mediaUrl(`/api/v1/stream/${t.id}?${dlParams.toString()}`);
+      const res = await fetch(downloadUrl);
       if (res.ok) {
-        await audioCache.put(new Request(streamUrl), res.clone());
+        await audioCache.put(new Request(canonicalUrl), res.clone());
         map[String(t.id)] = t;
       }
       if (t.cover_hash) {
@@ -325,7 +424,7 @@ function commitStandbyTransition(nextIdx: number, startVolume: number) {
   activeDeck.volume = startVolume;
   activeDeck.play().catch(() => {});
 
-  fetch(`/api/v1/tracks/${nextTrack.id}/play`, { method: 'POST' }).catch(() => {});
+  recordTrackPlay(nextTrack.id);
   updateNowPlayingUI(nextTrack);
   updateMediaSession();
   refreshLyricsIfOpen();
@@ -596,15 +695,33 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, 
 }
 
 async function toggleFavorite(track: Track) {
-  const res = await fetch(`/api/v1/tracks/${track.id}/favorite`, { method: 'POST' }).then(r => r.json());
-  track.is_favorite = !!res.is_favorite;
+  let nextState = !track.is_favorite;
+  if (!navigator.onLine) {
+    enqueueSyncAction('favorite', track.id);
+    showToast('Favori mis en file de synchronisation');
+  } else {
+    try {
+      const r = await fetch(`/api/v1/tracks/${track.id}/favorite`, { method: 'POST' });
+      if (!r.ok) throw new Error('http');
+      const res = await r.json();
+      nextState = !!res.is_favorite;
+    } catch {
+      enqueueSyncAction('favorite', track.id);
+      showToast('Favori mis en file de synchronisation');
+    }
+  }
+  track.is_favorite = nextState;
 
-  // Met à jour l'étoile dans le lecteur si c'est le titre en cours
+  const offMap = getOfflineTracksMap();
+  if (offMap[String(track.id)]) {
+    offMap[String(track.id)].is_favorite = nextState;
+    saveOfflineTracksMap(offMap);
+  }
+
   if (queue[queueIdx]?.id === track.id) {
     queue[queueIdx].is_favorite = track.is_favorite;
     syncPlayerFavUI(track.is_favorite);
   }
-  // Met à jour l'étoile dans la liste ouverte si présente
   const listBtn = document.querySelector(`[data-track-fav="${track.id}"]`);
   if (listBtn) {
     listBtn.textContent = track.is_favorite ? '★' : '☆';
@@ -789,6 +906,7 @@ async function openPlaylistTracks(id: number) {
   const offlineLabel = allCached ? '✓ HORS-LIGNE (RETIRER)' : '⬇ HORS-LIGNE';
   const header = `<div class="theme-row" style="margin:0 0 10px">
     <button id="btn-offline-pl" class="pill ${allCached ? 'pill-dark' : 'pill-light'}">${offlineLabel}</button>
+    <button id="btn-export-pl" class="pill pill-light">⬇ EXPORT .M3U8</button>
     <button id="btn-del-pl" class="pill pill-light">✕ SUPPRIMER LA PLAYLIST</button>
   </div>`;
   renderTrackList(tracks, header, id);
@@ -803,6 +921,24 @@ async function openPlaylistTracks(id: number) {
       });
     }
     openPlaylistTracks(id);
+  });
+  document.getElementById('btn-export-pl')?.addEventListener('click', async () => {
+    try {
+      const res = await fetch(`/api/v1/playlists/${id}/export`);
+      if (!res.ok) throw new Error();
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(data.name || 'playlist').replace(/[^a-zA-Z0-9_-]/g, '_')}.m3u8`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Playlist exportée (.m3u8)');
+    } catch {
+      showToast("Erreur lors de l'export .m3u8");
+    }
   });
   document.getElementById('btn-del-pl')?.addEventListener('click', () => {
     openConfirmModal(`Supprimer la playlist "${data.name}" ?`, async () => {
@@ -876,10 +1012,18 @@ function openSettingsView() {
       <button class="pill pill-light" data-set-sleep="60">60 min</button>
     </div>
 
+    <div class="list-title">QUALITÉ HORS-LIGNE (TÉLÉCHARGEMENT)</div>
+    <div class="theme-row">
+      <button class="pill ${getOfflineQuality() === 'original' ? 'pill-dark' : 'pill-light'}" data-set-off-q="original">Original (Lossless)</button>
+      <button class="pill ${getOfflineQuality() === '256' ? 'pill-dark' : 'pill-light'}" data-set-off-q="256">Opus 256k</button>
+      <button class="pill ${getOfflineQuality() === '128' ? 'pill-dark' : 'pill-light'}" data-set-off-q="128">Opus 128k (Compact)</button>
+    </div>
+
     <div class="list-title">STOCKAGE HORS-LIGNE</div>
     <div class="theme-row">
       <button id="btn-view-offline" class="pill pill-light">⬇ TITRES EN CACHE (${Object.keys(getOfflineTracksMap()).length})</button>
       <button id="btn-clear-offline" class="pill pill-light">✕ VIDER LE CACHE AUDIO</button>
+      ${getSyncQueue().length ? `<button id="btn-flush-sync" class="pill pill-dark">↻ SYNCHRONISER (${getSyncQueue().length})</button>` : ''}
     </div>
     <div id="offline-storage-info" class="list-sub"></div>
 
@@ -963,6 +1107,18 @@ function openSettingsView() {
     openSettingsView();
   });
 
+  panelBody.querySelectorAll('[data-set-off-q]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localStorage.setItem(OFFLINE_QUALITY_KEY, (btn as HTMLElement).dataset.setOffQ || 'original');
+      openSettingsView();
+    });
+  });
+
+  document.getElementById('btn-flush-sync')?.addEventListener('click', async () => {
+    await flushSyncQueue(true);
+    openSettingsView();
+  });
+
   const out = document.getElementById('scan-result')!;
   const pollStatus = async () => {
     const s = await fetch('/api/v1/admin/scan/status').then(r => r.json()).catch(() => null);
@@ -1038,7 +1194,7 @@ function playQueue(tracks: Track[], index: number) {
     }
   }).catch(() => {});
   scheduleCrossfade();
-  fetch(`/api/v1/tracks/${t.id}/play`, { method: 'POST' }).catch(() => {});
+  recordTrackPlay(t.id);
 
   pendingResumePos = 0;
   updateNowPlayingUI(t);
@@ -1205,6 +1361,56 @@ document.getElementById('btn-new-playlist')!.addEventListener('click', () => {
   openCreatePlaylistModal();
 });
 
+document.getElementById('btn-import-playlist')?.addEventListener('click', () => {
+  openImportPlaylistModal();
+});
+
+function openImportPlaylistModal() {
+  modalTitle.textContent = 'IMPORTER UNE PLAYLIST (.M3U8)';
+  modalBody.innerHTML = `
+    <label class="list-sub">Nom (optionnel, détecté depuis #PLAYLIST sinon)</label>
+    <input id="m-imp-name" class="search-input" type="text" placeholder="Ex : Roadtrip Bretagne" />
+    <label class="list-sub">Fichier .m3u / .m3u8</label>
+    <input id="m-imp-file" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain" class="list-sub" />
+    <div id="m-imp-err" class="auth-error"></div>
+  `;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">IMPORTER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  const nameIn = document.getElementById('m-imp-name') as HTMLInputElement;
+  const fileIn = document.getElementById('m-imp-file') as HTMLInputElement;
+  const errEl = document.getElementById('m-imp-err')!;
+
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    errEl.textContent = '';
+    const file = fileIn.files?.[0];
+    if (!file) {
+      errEl.textContent = 'Sélectionne un fichier .m3u ou .m3u8.';
+      return;
+    }
+    const content = await file.text();
+    const fallbackName = file.name.replace(/\.(m3u8?|txt)$/i, '');
+    const res = await fetch('/api/v1/playlists/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: nameIn.value.trim() || fallbackName, content }),
+    });
+    if (!res.ok) {
+      errEl.textContent = await res.text();
+      return;
+    }
+    const data = await res.json();
+    closeModal();
+    await refreshPlaylists();
+    showToast(`Playlist « ${data.name} » : ${data.matched}/${data.total} titre(s) reconnus`);
+    if (data.id) openPlaylistTracks(data.id);
+  });
+}
+
 drawer.querySelectorAll('[data-nav]').forEach(btn => {
   btn.addEventListener('click', async () => {
     const nav = (btn as HTMLElement).dataset.nav;
@@ -1216,6 +1422,11 @@ drawer.querySelectorAll('[data-nav]').forEach(btn => {
     else if (nav === 'playlists-orbit') openPlaylistsOrbit();
     else if (nav === 'favorites') { openPanel('Favoris'); renderTrackList(await fetch('/api/v1/favorites').then(r => r.json())); }
     else if (nav === 'recent') { openPanel('Écoutés récemment'); renderTrackList(await fetch('/api/v1/recent').then(r => r.json())); }
+    else if (nav === 'offline') {
+      const cachedList = Object.values(getOfflineTracksMap());
+      openPanel(`Hors-ligne (${cachedList.length})`);
+      renderTrackList(cachedList);
+    }
     else if (nav === 'stats') openStatsView();
     else if (nav === 'settings') openSettingsView();
   });
@@ -2089,6 +2300,8 @@ function openEditAlbumModal(album: Album) {
     <input id="m-al-title" class="search-input" type="text" value="${album.title.replace(/"/g, '&quot;')}" />
     <label class="list-sub">Genre</label>
     <input id="m-al-genre" class="search-input" type="text" value="${(album.genre || '').replace(/"/g, '&quot;')}" />
+    <label class="list-sub">Année</label>
+    <input id="m-al-year" class="search-input" type="number" min="1900" max="2100" placeholder="ex : 1997" value="${album.year || ''}" />
     <label class="list-sub">Nouvelle pochette (URL ou fichier local)</label>
     <input id="m-al-url" class="search-input" type="url" placeholder="https://..." />
     <input id="m-al-file" type="file" accept="image/*" class="list-sub" />
@@ -2102,6 +2315,7 @@ function openEditAlbumModal(album: Album) {
 
   const titleIn = document.getElementById('m-al-title') as HTMLInputElement;
   const genreIn = document.getElementById('m-al-genre') as HTMLInputElement;
+  const yearIn = document.getElementById('m-al-year') as HTMLInputElement;
   const urlIn = document.getElementById('m-al-url') as HTMLInputElement;
   const fileIn = document.getElementById('m-al-file') as HTMLInputElement;
   const errEl = document.getElementById('m-al-err')!;
@@ -2112,7 +2326,7 @@ function openEditAlbumModal(album: Album) {
     const r1 = await fetch(`/api/v1/admin/albums/${album.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: titleIn.value.trim(), genre: genreIn.value.trim() })
+      body: JSON.stringify({ title: titleIn.value.trim(), genre: genreIn.value.trim(), year: yearIn.value.trim() ? Number(yearIn.value.trim()) : 0 })
     });
     if (!r1.ok) {
       errEl.textContent = await r1.text();
@@ -2227,6 +2441,7 @@ let seekOffset = 0;
 function isCurrentTrackTranscoded(): boolean {
   const t = queue[queueIdx];
   if (!t) return false;
+  if (isTrackCachedOffline(t.id)) return false;
   const q = localStorage.getItem('galaxie-quality') || 'original';
   return q !== 'original' || TRANSCODED_EXTS.has((t.format || '').toLowerCase());
 }
@@ -2247,6 +2462,9 @@ function getEffectiveTime(): number {
 }
 
 function buildStreamUrl(track: Track, startSec = 0): string {
+  if (isTrackCachedOffline(track.id) && startSec === 0) {
+    return mediaUrl(`/api/v1/stream/${track.id}`);
+  }
   const q = localStorage.getItem('galaxie-quality') || 'original';
   const params = new URLSearchParams();
   if (q !== 'original') {

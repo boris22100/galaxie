@@ -17,6 +17,7 @@
     <div class="hud-left">
       <button id="btn-menu" class="pill pill-light">MENU</button>
       <button id="btn-search-open" class="pill pill-light" title="Rechercher (/)">⌕</button>
+      <span id="offline-badge" class="offline-badge hidden" title="Mode hors-ligne actif">HORS-LIGNE</span>
     </div>
     <div class="brand" id="btn-home" title="Retour au Globe">
       <svg class="brand-logo" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true">
@@ -51,16 +52,17 @@
     <button class="nav-item" data-nav="albums">◉ Albums (Globe)</button>
     <button class="nav-item" data-nav="artists">🎤 Artistes</button>
     <button class="nav-item" data-nav="genres">🎸 Genres</button>
-      <button class="nav-item" data-nav="years">Années</button>
+      <button class="nav-item" data-nav="years">📅 Années</button>
     <button class="nav-item" data-nav="stats">📈 Statistiques</button>
 
     <div class="drawer-section row-between">
       <span>PLAYLISTS</span>
-      <button id="btn-new-playlist" class="icon-btn" title="Nouvelle playlist">＋</button>
+      <div class="queue-actions"><button id="btn-import-playlist" class="icon-btn" title="Importer une playlist (.m3u8)">⬆</button><button id="btn-new-playlist" class="icon-btn" title="Nouvelle playlist">＋</button></div>
     </div>
     <button class="nav-item" data-nav="playlists-orbit">🪐 Toutes les playlists</button>
     <button class="nav-item" data-nav="favorites">★ Favoris</button>
     <button class="nav-item" data-nav="recent">↺ Écoutés récemment</button>
+    <button class="nav-item" data-nav="offline">⬇ Hors-ligne</button>
     <div id="drawer-playlists-list"></div>
 
     <div class="drawer-section">GESTION</div>

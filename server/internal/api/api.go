@@ -89,6 +89,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/playlists/{id}", s.handleDeletePlaylist)
 	mux.HandleFunc("POST /api/v1/playlists/{id}/tracks", s.handleAddPlaylistTrack)
 	mux.HandleFunc("DELETE /api/v1/playlists/{id}/tracks/{trackId}", s.handleRemovePlaylistTrack)
+	mux.HandleFunc("GET /api/v1/playlists/{id}/export", s.handleExportPlaylist)
+	mux.HandleFunc("POST /api/v1/playlists/import", s.handleImportPlaylist)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
@@ -773,6 +775,7 @@ func (s *Server) handleUpdateAlbum(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title string `json:"title"`
 		Genre string `json:"genre"`
+		Year  *int   `json:"year"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body", 400)
@@ -786,6 +789,14 @@ func (s *Server) handleUpdateAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	if genre == "" {
 		genre = "Inconnu"
+	}
+	if body.Year != nil && *body.Year >= 0 && *body.Year <= 2100 {
+		if _, err := s.DB.Exec(`UPDATE albums SET title = ?, genre = ?, year = ?, is_custom = 1 WHERE id = ?`, title, genre, *body.Year, id); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		writeJSON(w, map[string]any{"status": "ok", "id": id, "title": title, "genre": genre, "year": *body.Year})
+		return
 	}
 	if _, err := s.DB.Exec(`UPDATE albums SET title = ?, genre = ?, is_custom = 1 WHERE id = ?`, title, genre, id); err != nil {
 		http.Error(w, err.Error(), 500)
@@ -891,4 +902,239 @@ func isSafePublicURL(raw string) bool {
 		}
 	}
 	return true
+}
+
+func normalizeM3UKey(s string) string {
+	r := strings.NewReplacer(
+		"’", "'", "‘", "'", "ʼ", "'", "´", "'", "`", "'",
+		"“", `"`, "”", `"`, "–", "-", "—", "-", "\\", "/",
+	)
+	return strings.Join(strings.Fields(strings.ToLower(r.Replace(strings.TrimSpace(s)))), " ")
+}
+
+func sanitizeM3UFilename(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ' ' {
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return "playlist"
+	}
+	return out
+}
+
+func (s *Server) handleExportPlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	pid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var name string
+	if err := s.DB.QueryRow(`SELECT name FROM playlists WHERE id = ? AND user_id = ?`, pid, uid).Scan(&name); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	rows, err := s.DB.Query(`
+		SELECT t.title, ar.name, t.duration_ms, t.file_path
+		FROM playlist_tracks pt
+		JOIN tracks t ON t.id = pt.track_id
+		JOIN artists ar ON ar.id = t.artist_id
+		WHERE pt.playlist_id = ?
+		ORDER BY pt.position, t.id
+	`, pid)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+
+	var sb strings.Builder
+	sb.WriteString("#EXTM3U\n")
+	sb.WriteString("#PLAYLIST:" + strings.ReplaceAll(name, "\n", " ") + "\n")
+	for rows.Next() {
+		var title, artist, filePath string
+		var durationMs int
+		if rows.Scan(&title, &artist, &durationMs, &filePath) != nil {
+			continue
+		}
+		sec := -1
+		if durationMs > 0 {
+			sec = durationMs / 1000
+		}
+		rel := filePath
+		if s.MusicDir != "" {
+			if rPath, err := filepath.Rel(s.MusicDir, filePath); err == nil && !strings.HasPrefix(rPath, "..") {
+				rel = filepath.ToSlash(rPath)
+			}
+		} else {
+			rel = filepath.ToSlash(filePath)
+		}
+		sb.WriteString(fmt.Sprintf("#EXTINF:%d,%s - %s\n%s\n", sec, artist, title, rel))
+	}
+
+	w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.m3u8"`, sanitizeM3UFilename(name)))
+	_, _ = w.Write([]byte(sb.String()))
+}
+
+func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	var body struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	content := strings.TrimPrefix(strings.ReplaceAll(body.Content, "\r\n", "\n"), "\ufeff")
+	if strings.TrimSpace(content) == "" {
+		http.Error(w, "fichier m3u8 vide", 400)
+		return
+	}
+
+	type trackIdx struct {
+		id       int64
+		relLower string
+		base     string
+	}
+	rows, err := s.DB.Query(`
+		SELECT t.id, t.file_path, t.title, ar.name
+		FROM tracks t
+		JOIN artists ar ON ar.id = t.artist_id
+	`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	var allTracks []trackIdx
+	byRel := map[string]int64{}
+	byBase := map[string]int64{}
+	byMeta := map[string]int64{}
+	for rows.Next() {
+		var id int64
+		var fp, title, artist string
+		if rows.Scan(&id, &fp, &title, &artist) != nil {
+			continue
+		}
+		normFull := strings.ToLower(filepath.ToSlash(fp))
+		rel := normFull
+		if s.MusicDir != "" {
+			if rPath, err := filepath.Rel(s.MusicDir, fp); err == nil && !strings.HasPrefix(rPath, "..") {
+				rel = strings.ToLower(filepath.ToSlash(rPath))
+			}
+		}
+		base := strings.ToLower(filepath.Base(strings.ReplaceAll(fp, "\\", "/")))
+		allTracks = append(allTracks, trackIdx{id: id, relLower: rel, base: base})
+		byRel[rel] = id
+		byRel[normFull] = id
+		if _, exists := byBase[base]; !exists {
+			byBase[base] = id
+		}
+		byMeta[normalizeM3UKey(artist)+"|"+normalizeM3UKey(title)] = id
+	}
+	rows.Close()
+
+	plName := strings.TrimSpace(body.Name)
+	var matchedIDs []int64
+	seenID := map[int64]bool{}
+	var unmatched []string
+	totalEntries := 0
+	pendingArtist := ""
+	pendingTitle := ""
+
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#PLAYLIST:") {
+			if plName == "" {
+				plName = strings.TrimSpace(strings.TrimPrefix(line, "#PLAYLIST:"))
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#EXTINF:") {
+			if comma := strings.Index(line, ","); comma >= 0 {
+				meta := strings.TrimSpace(line[comma+1:])
+				if dash := strings.Index(meta, " - "); dash > 0 {
+					pendingArtist = strings.TrimSpace(meta[:dash])
+					pendingTitle = strings.TrimSpace(meta[dash+3:])
+				} else {
+					pendingArtist = ""
+					pendingTitle = meta
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		totalEntries++
+		cleanPath := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(line, "\\", "/"), "./"))
+		var foundID int64
+
+		if id, ok := byRel[cleanPath]; ok {
+			foundID = id
+		}
+		if foundID == 0 {
+			for _, ti := range allTracks {
+				if strings.HasSuffix(cleanPath, "/"+ti.relLower) || strings.HasSuffix(ti.relLower, "/"+cleanPath) {
+					foundID = ti.id
+					break
+				}
+			}
+		}
+		if foundID == 0 {
+			base := filepath.Base(cleanPath)
+			if id, ok := byBase[base]; ok {
+				foundID = id
+			}
+		}
+		if foundID == 0 && pendingArtist != "" && pendingTitle != "" {
+			if id, ok := byMeta[normalizeM3UKey(pendingArtist)+"|"+normalizeM3UKey(pendingTitle)]; ok {
+				foundID = id
+			}
+		}
+
+		pendingArtist = ""
+		pendingTitle = ""
+
+		if foundID > 0 {
+			if !seenID[foundID] {
+				seenID[foundID] = true
+				matchedIDs = append(matchedIDs, foundID)
+			}
+		} else if len(unmatched) < 20 {
+			unmatched = append(unmatched, line)
+		}
+	}
+
+	if plName == "" {
+		plName = "Playlist importée"
+	}
+
+	res, err := s.DB.Exec(`INSERT INTO playlists (user_id, name) VALUES (?, ?)`, uid, plName)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	pid, _ := res.LastInsertId()
+	for pos, tid := range matchedIDs {
+		_, _ = s.DB.Exec(`INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)`, pid, tid, pos+1)
+	}
+
+	writeJSON(w, map[string]any{
+		"id":        pid,
+		"name":      plName,
+		"matched":   len(matchedIDs),
+		"total":     totalEntries,
+		"unmatched": unmatched,
+	})
 }

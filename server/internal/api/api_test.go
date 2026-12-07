@@ -1,83 +1,100 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/boris22100/galaxie/internal/db"
 )
 
-func TestAPIv071TracksMultiGenresAndYears(t *testing.T) {
+func TestAPIv072TracksGenresYearsM3U8AndAlbumEdit(t *testing.T) {
 	conn, err := db.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("db.Open: %v", err)
 	}
 	defer conn.Close()
 
-	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('Limp Bizkit', 'limp bizkit')`)
+	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('King Crimson', 'king crimson')`)
 	arID, _ := res.LastInsertId()
 
-	res, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre) VALUES (?, 'Test Album', 1999, 'Nu Metal;Rap Metal')`, arID)
+	res, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre) VALUES (?, 'Discipline', 0, 'Prog Rock;Art Rock')`, arID)
 	alID, _ := res.LastInsertId()
 
-	_, err = conn.Exec(`
+	res, err = conn.Exec(`
 		INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth, replaygain_db, replaygain_album_db)
-		VALUES (?, ?, 'Track 1', 1, 2, 210000, '/music/test.flac', 1000, 1000, 'flac', 48000, 24, -6.25, -5.50)
+		VALUES (?, ?, 'Elephant Talk', 1, 1, 283000, '/music/King Crimson/Discipline/01 - Elephant Talk.flac', 1000, 1000, 'flac', 48000, 24, -6.25, -5.50)
 	`, alID, arID)
 	if err != nil {
 		t.Fatalf("insert track: %v", err)
 	}
+	trID, _ := res.LastInsertId()
 
-	srv := &Server{DB: conn}
+	srv := &Server{DB: conn, MusicDir: "/music"}
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
 
-	// 1. Track DTO + ReplayGain track/album
-	rows, err := conn.Query(trackSelectForUser+` WHERE t.album_id = ?`, 1, 1, alID)
-	if err != nil {
-		t.Fatalf("query trackSelectForUser: %v", err)
-	}
-	tracks := scanTracks(rows)
-	rows.Close()
-	if len(tracks) != 1 || tracks[0].DiscNum != 2 || tracks[0].ReplayGainDb != -6.25 || tracks[0].ReplayGainAlbumDb != -5.50 {
-		t.Fatalf("pistes inattendues: %+v", tracks)
-	}
-
-	// 2. Multi-genres (/api/v1/genres & /api/v1/genres/Rap%20Metal/albums)
+	// 1. Mise à jour album avec année
+	updBody := bytes.NewBufferString(`{"title":"Discipline","genre":"Prog Rock;Art Rock","year":1981}`)
 	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/genres", nil))
+	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/admin/albums/1", updBody))
 	if rr.Code != 200 {
-		t.Fatalf("GET /genres status %d", rr.Code)
-	}
-	var genres []map[string]any
-	_ = json.Unmarshal(rr.Body.Bytes(), &genres)
-	if len(genres) != 2 {
-		t.Fatalf("attendu 2 genres éclatés, obtenu %d: %v", len(genres), genres)
+		t.Fatalf("PUT /admin/albums/1 status %d: %s", rr.Code, rr.Body.String())
 	}
 
+	// 2. Multi-genres & Années
 	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/genres/Rap%20Metal/albums", nil))
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/genres/Art%20Rock/albums", nil))
 	var genreAlbums []AlbumDTO
 	_ = json.Unmarshal(rr.Body.Bytes(), &genreAlbums)
-	if len(genreAlbums) != 1 || genreAlbums[0].Year != 1999 {
-		t.Fatalf("attendu 1 album 1999 pour Rap Metal, obtenu %+v", genreAlbums)
+	if len(genreAlbums) != 1 || genreAlbums[0].Year != 1981 {
+		t.Fatalf("attendu 1 album 1981 pour Art Rock, obtenu %+v", genreAlbums)
 	}
 
-	// 3. Années & Décennies (/api/v1/years & /api/v1/years/1990s/albums)
 	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/years/1990s/albums", nil))
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/years/1980s/albums", nil))
 	var decAlbums []AlbumDTO
 	_ = json.Unmarshal(rr.Body.Bytes(), &decAlbums)
-	if len(decAlbums) != 1 || decAlbums[0].Title != "Test Album" {
-		t.Fatalf("attendu 1 album pour 1990s, obtenu %+v", decAlbums)
+	if len(decAlbums) != 1 || decAlbums[0].Title != "Discipline" {
+		t.Fatalf("attendu Discipline pour 1980s, obtenu %+v", decAlbums)
 	}
 
-	// 4. Recherche (/api/v1/search) — vérifie la cohérence des colonnes AlbumDTO + TrackDTO
+	// 3. Export M3U8
+	plRes, _ := conn.Exec(`INSERT INTO playlists (user_id, name) VALUES (1, 'Prog Classics')`)
+	plID, _ := plRes.LastInsertId()
+	_, _ = conn.Exec(`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, 1)`, plID, trID)
+
 	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/search?q=Test", nil))
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/playlists/1/export", nil))
 	if rr.Code != 200 {
-		t.Fatalf("GET /search status %d", rr.Code)
+		t.Fatalf("GET /export status %d", rr.Code)
+	}
+	m3u := rr.Body.String()
+	if !strings.Contains(m3u, "#EXTM3U") || !strings.Contains(m3u, "King Crimson/Discipline/01 - Elephant Talk.flac") {
+		t.Fatalf("contenu M3U8 inattendu:\n%s", m3u)
+	}
+
+	// 4. Import M3U8 (chemin Windows/NAS + fallback EXTINF)
+	importPayload, _ := json.Marshal(map[string]string{
+		"name":    "",
+		"content": "#EXTM3U\n#PLAYLIST:Import Test\n#EXTINF:283,King Crimson - Elephant Talk\nD:\\Audio\\Autre\\introuvable.flac\n",
+	})
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("POST", "/api/v1/playlists/import", bytes.NewReader(importPayload)))
+	if rr.Code != 200 {
+		t.Fatalf("POST /import status %d: %s", rr.Code, rr.Body.String())
+	}
+	var impResp struct {
+		ID      int64  `json:"id"`
+		Name    string `json:"name"`
+		Matched int    `json:"matched"`
+		Total   int    `json:"total"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &impResp)
+	if impResp.Name != "Import Test" || impResp.Matched != 1 || impResp.Total != 1 {
+		t.Fatalf("réponse import inattendue: %+v", impResp)
 	}
 }

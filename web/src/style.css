@@ -482,3 +482,19 @@ html, body {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+
+/* --- v0.7.2 : Indicateur réseau hors-ligne --- */
+.offline-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  white-space: nowrap;
+}
