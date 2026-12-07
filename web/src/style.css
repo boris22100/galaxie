@@ -551,3 +551,87 @@ html, body {
   color: var(--accent, #2dd4bf);
   margin-top: 12px;
 }
+
+
+/* --- v0.7.5 : En-tête panneau & Lecteur réduit / agrandi --- */
+.panel-header {
+  gap: 12px;
+}
+#panel-title {
+  min-width: 0;
+  line-height: 1.25;
+}
+#btn-close-panel {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Mode réduit : uniquement l'essentiel (CD + titre/artiste + Play/Pause + Suivant + Agrandir) */
+.player-bar.player-compact {
+  gap: 10px;
+  padding: 8px 14px;
+  width: min(460px, 94vw);
+  border-radius: 999px;
+}
+.player-bar.player-compact .player-seek,
+.player-bar.player-compact .player-time-readout,
+.player-bar.player-compact #btn-shuffle,
+.player-bar.player-compact #btn-prev,
+.player-bar.player-compact #btn-repeat,
+.player-bar.player-compact #btn-player-fav,
+.player-bar.player-compact #btn-lyrics,
+.player-bar.player-compact #btn-eq,
+.player-bar.player-compact #btn-queue {
+  display: none !important;
+}
+.player-bar.player-compact .cd-disc {
+  width: 38px;
+  height: 38px;
+}
+
+/* Mode agrandi : carte ergonomique sans chevauchement (mobile, web et desktop) */
+.player-bar.player-expanded {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 10px;
+  padding: 14px 18px;
+  border-radius: 22px;
+  width: min(680px, 94vw);
+}
+.player-bar.player-expanded .cd-disc {
+  grid-column: 1;
+  grid-row: 1;
+}
+.player-bar.player-expanded .player-info {
+  grid-column: 2;
+  grid-row: 1;
+  gap: 6px;
+}
+.player-bar.player-expanded .player-time-readout {
+  margin-left: 0;
+  align-self: flex-end;
+  font-size: 0.72rem;
+}
+.player-bar.player-expanded .player-controls {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .player-bar.player-expanded {
+    padding: 12px 14px;
+    border-radius: 20px;
+  }
+  .player-bar.player-expanded .player-controls .icon-btn {
+    padding: 6px;
+  }
+}

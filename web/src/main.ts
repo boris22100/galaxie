@@ -525,12 +525,14 @@ function fallbackDataUrl(title: string, sub: string, bg = '#133542'): string {
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 256, 256);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#e6f4f1';
   ctx.font = 'bold 20px monospace';
-  ctx.fillText(title.slice(0, 16), 16, 195);
+  ctx.fillText(title.slice(0, 16), 128, 114);
   ctx.font = '14px monospace';
-  ctx.fillStyle = 'rgba(230,244,241,0.75)';
-  ctx.fillText(sub.slice(0, 22), 16, 225);
+  ctx.fillStyle = 'rgba(230,244,241,0.82)';
+  ctx.fillText(sub.slice(0, 20), 128, 146);
   return c.toDataURL();
 }
 
@@ -540,12 +542,14 @@ function fallbackTexture(title: string, sub: string, bg = '#133542'): THREE.Canv
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 256, 256);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 20px monospace';
-  ctx.fillText(title.slice(0, 16), 16, 195);
+  ctx.fillText(title.slice(0, 16), 128, 114);
   ctx.font = '14px monospace';
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillText(sub.slice(0, 22), 16, 225);
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.fillText(sub.slice(0, 20), 128, 146);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -2929,3 +2933,32 @@ document.addEventListener('keydown', (e) => {
     seekTo(getEffectiveTime() - 10);
   }
 });
+
+
+// --- v0.7.5 : Lecteur réduit / agrandi ---
+(() => {
+  const bar = document.getElementById('player-bar');
+  const btn = document.getElementById('btn-player-toggle');
+  if (!bar || !btn) return;
+  const KEY = 'galaxie-player-compact';
+  const stored = localStorage.getItem(KEY);
+  let compact = stored !== null ? stored === '1' : window.innerWidth <= 640;
+
+  const applyPlayerMode = () => {
+    bar.classList.toggle('player-compact', compact);
+    bar.classList.toggle('player-expanded', !compact);
+    btn.title = compact ? 'Agrandir le lecteur' : 'Réduire le lecteur';
+    btn.setAttribute('aria-label', btn.title);
+    btn.innerHTML = compact
+      ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+  };
+
+  applyPlayerMode();
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    compact = !compact;
+    localStorage.setItem(KEY, compact ? '1' : '0');
+    applyPlayerMode();
+  });
+})();

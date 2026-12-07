@@ -4,6 +4,17 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.7.5] - 2026-12-07
+
+### Ajouté
+- **Lecteur réduit / agrandi** : bouton dédié pour basculer entre une pilule compacte (essentiel uniquement, par défaut sur mobile) et une carte agrandie ergonomique en grille sans chevauchement.
+
+### Corrigé
+- **Sphères 3D** : centrage des textes sur les textures de secours (`fallbackTexture` et `fallbackDataUrl`) pour éviter la découpe sur les bords circulaires.
+- **Panneaux mobiles** : bouton `FERMER ✕` maintenu sur une seule ligne même avec des titres d'albums longs.
+
+---
+
 ## [0.7.4] - 2026-12-07
 
 ### Ajouté
