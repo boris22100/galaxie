@@ -525,3 +525,19 @@ html, body {
   border-radius: 999px;
   background: var(--accent);
 }
+
+
+/* --- v0.7.4 : Chronomètre lecteur & filtres recherche --- */
+.player-time-readout {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  margin-left: 6px;
+}
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}

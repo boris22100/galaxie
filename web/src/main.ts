@@ -33,6 +33,29 @@ const playerDisc = document.getElementById('player-disc')!;
 const playerCover = document.getElementById('player-cover') as HTMLImageElement;
 const nowPlayingTitle = document.getElementById('now-playing-title')!;
 const nowPlayingArtist = document.getElementById('now-playing-artist')!;
+const playerTimeReadout = document.createElement('span');
+playerTimeReadout.className = 'player-time-readout';
+playerTimeReadout.textContent = '0:00 / -0:00';
+nowPlayingArtist.insertAdjacentElement('afterend', playerTimeReadout);
+
+function fmtSecClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function refreshTimeReadout() {
+  const cur = getEffectiveTime();
+  const dur = getEffectiveDuration();
+  if (dur > 0) {
+    const rem = Math.max(0, dur - cur);
+    playerTimeReadout.textContent = `${fmtSecClock(cur)} / -${fmtSecClock(rem)}`;
+  } else {
+    playerTimeReadout.textContent = `${fmtSecClock(cur)}`;
+  }
+}
 const playerSeek = document.getElementById('player-seek') as HTMLInputElement;
 const btnPlayerPlay = document.getElementById('btn-player-play')!;
 const btnPlayerFav = document.getElementById('btn-player-fav')!;
@@ -667,6 +690,7 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, 
       </div>
       <div class="queue-actions">
         <button class="icon-btn btn-play-next" title="Lire ensuite">⤴</button>
+        <button class="icon-btn btn-edit-track" title="Éditer le titre / artiste">✎</button>
         <button class="icon-btn btn-fav-star ${t.is_favorite ? 'active' : ''}" data-track-fav="${t.id}" title="Favori">${t.is_favorite ? '★' : '☆'}</button>
         ${extraBtn}
       </div>
@@ -676,6 +700,15 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, 
       e.stopPropagation();
       enqueueTracks([t], 'next');
     });
+    row.querySelector('.btn-edit-track')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openEditTrackModal(t, () => {
+        if (!panel.classList.contains('hidden')) {
+          if (playlistId) openPlaylistTracks(playlistId);
+          else openAlbumTracks(t.album_id);
+        }
+      });
+    });
     row.querySelector('[data-track-fav]')!.addEventListener('click', async (e) => {
       e.stopPropagation();
       await toggleFavorite(t);
@@ -684,6 +717,24 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, 
       e.stopPropagation();
       openAddToPlaylistModal(t);
     });
+    if (playlistId && idx > 0) {
+      const upBtn = document.createElement('button');
+      upBtn.className = 'icon-btn';
+      upBtn.title = 'Monter dans la playlist';
+      upBtn.textContent = '↑';
+      upBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const ids = tracks.map(x => x.id);
+        [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+        await fetch(`/api/v1/playlists/${playlistId}/reorder`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ track_ids: ids }),
+        });
+        openPlaylistTracks(playlistId);
+      });
+      row.querySelector('.queue-actions')?.prepend(upBtn);
+    }
     row.querySelector('.btn-rm-pl')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       await fetch(`/api/v1/playlists/${playlistId}/tracks/${t.id}`, { method: 'DELETE' });
@@ -906,8 +957,10 @@ async function openPlaylistTracks(id: number) {
   const offlineLabel = allCached ? '✓ HORS-LIGNE (RETIRER)' : '⬇ HORS-LIGNE';
   const header = `<div class="theme-row" style="margin:0 0 10px">
     <button id="btn-offline-pl" class="pill ${allCached ? 'pill-dark' : 'pill-light'}">${offlineLabel}</button>
+    <button id="btn-rename-pl" class="pill pill-light">✎ RENOMMER</button>
+    <button id="btn-dup-pl" class="pill pill-light">⧉ DUPLIQUER</button>
     <button id="btn-export-pl" class="pill pill-light">⬇ EXPORT .M3U8</button>
-    <button id="btn-del-pl" class="pill pill-light">✕ SUPPRIMER LA PLAYLIST</button>
+    <button id="btn-del-pl" class="pill pill-light">✕ SUPPRIMER</button>
   </div>`;
   renderTrackList(tracks, header, id);
   document.getElementById('btn-offline-pl')?.addEventListener('click', async (ev) => {
@@ -921,6 +974,18 @@ async function openPlaylistTracks(id: number) {
       });
     }
     openPlaylistTracks(id);
+  });
+  document.getElementById('btn-rename-pl')?.addEventListener('click', () => {
+    openRenamePlaylistModal(id, data.name);
+  });
+  document.getElementById('btn-dup-pl')?.addEventListener('click', async () => {
+    const res = await fetch(`/api/v1/playlists/${id}/duplicate`, { method: 'POST' });
+    if (res.ok) {
+      const created = await res.json();
+      await refreshPlaylists();
+      showToast(`Playlist « ${created.name} » créée`);
+      if (created.id) openPlaylistTracks(created.id);
+    }
   });
   document.getElementById('btn-export-pl')?.addEventListener('click', async () => {
     try {
@@ -1115,6 +1180,7 @@ function openSettingsView() {
     <div class="theme-row">
       <button id="btn-scan-inc" class="pill pill-dark">⚡ SCAN RAPIDE (INCRÉMENTAL)</button>
       <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
+      <button id="btn-cleanup-orphans" class="pill pill-light">🧹 NETTOYER ORPHELINS</button>
     </div>
     <div id="scan-result" class="list-sub"></div>
     <div id="scrobble-settings-section"></div>
@@ -1173,11 +1239,17 @@ function openSettingsView() {
   });
 
   const offlineInfo = document.getElementById('offline-storage-info');
-  if (offlineInfo && navigator.storage?.estimate) {
-    navigator.storage.estimate().then(est => {
-      const mb = est.usage ? (est.usage / (1024 * 1024)).toFixed(1) : '0';
-      offlineInfo.textContent = `${Object.keys(getOfflineTracksMap()).length} piste(s) disponible(s) hors-ligne · ~${mb} Mo utilisés sur cet appareil`;
-    }).catch(() => {});
+  if (offlineInfo) {
+    const pendingCount = getSyncQueue().length;
+    const syncSuffix = pendingCount ? ` · ${pendingCount} action(s) en attente de synchro` : ' · synchro à jour';
+    const baseCount = Object.keys(getOfflineTracksMap()).length;
+    offlineInfo.textContent = `${baseCount} piste(s) hors-ligne${syncSuffix}`;
+    if (navigator.storage?.estimate) {
+      navigator.storage.estimate().then(est => {
+        const mb = est.usage ? (est.usage / (1024 * 1024)).toFixed(1) : '0';
+        offlineInfo.textContent = `${baseCount} piste(s) hors-ligne · ~${mb} Mo sur l'appareil${syncSuffix}`;
+      }).catch(() => {});
+    }
   }
 
   document.getElementById('btn-view-offline')?.addEventListener('click', () => {
@@ -1221,6 +1293,14 @@ function openSettingsView() {
   document.getElementById('btn-scan-full')!.addEventListener('click', async () => {
     await fetch('/api/v1/admin/scan?full=1', { method: 'POST' });
     pollStatus();
+  });
+  document.getElementById('btn-cleanup-orphans')?.addEventListener('click', async () => {
+    const res = await fetch('/api/v1/admin/cleanup-orphans', { method: 'POST' });
+    if (res.ok) {
+      const r = await res.json();
+      showToast(`🧹 ${r.removed_albums} album(s) et ${r.removed_artists} artiste(s) orphelin(s) nettoyé(s)`);
+      if (mode === 'globe') showGlobe();
+    }
   });
   pollStatus();
   renderScrobbleSettings();
@@ -1284,6 +1364,7 @@ function playQueue(tracks: Track[], index: number) {
 
   pendingResumePos = 0;
   updateNowPlayingUI(t);
+  refreshTimeReadout();
   updateMediaSession();
   refreshLyricsIfOpen();
   savePlaybackState(true);
@@ -1351,6 +1432,7 @@ function bindDeckEvents(deck: HTMLAudioElement) {
     if (dur > 0) {
       playerSeek.value = String(Math.min(100, (cur / dur) * 100));
     }
+    refreshTimeReadout();
     syncActiveLyric();
     savePlaybackState(false);
 
@@ -1826,44 +1908,78 @@ btnQueue.addEventListener('click', openQueueView);
 // Recherche instantanée
 function openSearchView() {
   openPanel('Rechercher');
-  panelBody.innerHTML = `<input id="search-input" class="search-input" type="search" placeholder="Artiste, album ou titre..." autofocus /><div id="search-results"></div>`;
+  panelBody.innerHTML = `
+    <input id="search-input" class="search-input" type="search" placeholder="Artiste, album ou titre..." autofocus />
+    <div id="search-filters" class="filter-pills">
+      <button class="pill pill-dark" data-sfilter="all">Tout</button>
+      <button class="pill pill-light" data-sfilter="hires">Hi-Res</button>
+      <button class="pill pill-light" data-sfilter="flac">FLAC</button>
+      <button class="pill pill-light" data-sfilter="opus">OPUS</button>
+      <button class="pill pill-light" data-sfilter="mp3">MP3</button>
+    </div>
+    <div id="search-results"></div>
+  `;
   const input = document.getElementById('search-input') as HTMLInputElement;
   const results = document.getElementById('search-results')!;
+  let activeFilter = 'all';
+  let lastData: { albums?: Album[]; tracks?: Track[] } = {};
   let timer: number | undefined;
+
+  const renderFiltered = () => {
+    results.innerHTML = '';
+    const rawTracks: Track[] = lastData.tracks || [];
+    const filteredTracks = rawTracks.filter(t => {
+      if (activeFilter === 'all') return true;
+      if (activeFilter === 'hires') return Boolean((t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000));
+      return (t.format || '').toLowerCase() === activeFilter;
+    });
+
+    if (activeFilter === 'all' && lastData.albums?.length) {
+      results.innerHTML += '<div class="search-section">ALBUMS</div>';
+      lastData.albums.forEach((al: Album) => {
+        const row = document.createElement('div');
+        row.className = 'list-row';
+        row.innerHTML = `<div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)}${al.year ? ' · ' + al.year : ''}</div>`;
+        row.addEventListener('click', () => openAlbumTracks(al.id));
+        results.appendChild(row);
+      });
+    }
+
+    if (filteredTracks.length) {
+      results.innerHTML += `<div class="search-section">TITRES (${filteredTracks.length})</div>`;
+      filteredTracks.forEach((t: Track, idx: number) => {
+        const row = document.createElement('div');
+        row.className = 'list-row';
+        row.innerHTML = `<div class="list-meta"><div class="list-title">${escapeHtml(t.title)}</div><div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)} · ${(t.format || '').toUpperCase()}</div></div>`;
+        row.addEventListener('click', () => playQueue(filteredTracks, idx));
+        results.appendChild(row);
+      });
+    }
+
+    if (!(activeFilter === 'all' && lastData.albums?.length) && !filteredTracks.length) {
+      results.innerHTML = '<div class="list-sub">Aucun résultat pour ce filtre.</div>';
+    }
+  };
+
+  panelBody.querySelectorAll('[data-sfilter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeFilter = (btn as HTMLElement).dataset.sfilter || 'all';
+      panelBody.querySelectorAll('[data-sfilter]').forEach(b => {
+        const isSel = (b as HTMLElement).dataset.sfilter === activeFilter;
+        b.classList.toggle('pill-dark', isSel);
+        b.classList.toggle('pill-light', !isSel);
+      });
+      renderFiltered();
+    });
+  });
 
   input.addEventListener('input', () => {
     clearTimeout(timer);
     timer = window.setTimeout(async () => {
       const q = input.value.trim();
-      if (!q) { results.innerHTML = ''; return; }
-      const data = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`).then(r => r.json());
-      results.innerHTML = '';
-
-      if (data.albums?.length) {
-        results.innerHTML += '<div class="search-section">ALBUMS</div>';
-        data.albums.forEach((al: Album) => {
-          const row = document.createElement('div');
-          row.className = 'list-row';
-          row.innerHTML = `<div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)}</div>`;
-          row.addEventListener('click', () => openAlbumTracks(al.id));
-          results.appendChild(row);
-        });
-      }
-
-      if (data.tracks?.length) {
-        results.innerHTML += '<div class="search-section">TITRES</div>';
-        data.tracks.forEach((t: Track, idx: number) => {
-          const row = document.createElement('div');
-          row.className = 'list-row';
-          row.innerHTML = `<div class="list-meta"><div class="list-title">${escapeHtml(t.title)}</div><div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)}</div></div>`;
-          row.addEventListener('click', () => playQueue(data.tracks, idx));
-          results.appendChild(row);
-        });
-      }
-
-      if (!data.albums?.length && !data.tracks?.length) {
-        results.innerHTML = '<div class="list-sub">Aucun résultat.</div>';
-      }
+      if (!q) { lastData = {}; results.innerHTML = ''; return; }
+      lastData = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`).then(r => r.json());
+      renderFiltered();
     }, 180);
   });
   setTimeout(() => input.focus(), 50);
@@ -2682,3 +2798,126 @@ async function renderScrobbleSettings() {
     }
   });
 }
+
+
+// --- v0.7.4 : Édition de piste, Renommage playlist & Raccourcis clavier ---
+function openEditTrackModal(track: Track, onSaved?: () => void) {
+  modalTitle.textContent = 'ÉDITER LA PISTE';
+  modalBody.innerHTML = `
+    <label class="list-sub">Titre</label>
+    <input id="m-tr-title" class="search-input" type="text" value="${track.title.replace(/"/g, '&quot;')}" />
+    <label class="list-sub">Artiste</label>
+    <input id="m-tr-artist" class="search-input" type="text" value="${track.artist.replace(/"/g, '&quot;')}" />
+    <div id="m-tr-err" class="auth-error"></div>
+  `;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">ENREGISTRER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  const titleIn = document.getElementById('m-tr-title') as HTMLInputElement;
+  const artistIn = document.getElementById('m-tr-artist') as HTMLInputElement;
+  const errEl = document.getElementById('m-tr-err')!;
+
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    errEl.textContent = '';
+    const res = await fetch(`/api/v1/admin/tracks/${track.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: titleIn.value.trim(), artist: artistIn.value.trim() }),
+    });
+    if (!res.ok) {
+      errEl.textContent = await res.text();
+      return;
+    }
+    const upd = await res.json();
+    track.title = upd.title || titleIn.value.trim();
+    if (upd.artist) track.artist = upd.artist;
+    if (queue[queueIdx]?.id === track.id) {
+      queue[queueIdx].title = track.title;
+      queue[queueIdx].artist = track.artist;
+      updateNowPlayingUI(queue[queueIdx]);
+      updateMediaSession();
+    }
+    closeModal();
+    showToast('Piste mise à jour');
+    onSaved?.();
+  });
+}
+
+function openRenamePlaylistModal(playlistId: number, currentName: string) {
+  modalTitle.textContent = 'RENOMMER LA PLAYLIST';
+  modalBody.innerHTML = `
+    <label class="list-sub">Nouveau nom</label>
+    <input id="m-pl-rename" class="search-input" type="text" value="${currentName.replace(/"/g, '&quot;')}" />
+    <div id="m-pl-err" class="auth-error"></div>
+  `;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">ENREGISTRER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  const inp = document.getElementById('m-pl-rename') as HTMLInputElement;
+  const errEl = document.getElementById('m-pl-err')!;
+
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    errEl.textContent = '';
+    const res = await fetch(`/api/v1/playlists/${playlistId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: inp.value.trim() }),
+    });
+    if (!res.ok) {
+      errEl.textContent = await res.text();
+      return;
+    }
+    closeModal();
+    await refreshPlaylists();
+    showToast('Playlist renommée');
+    openPlaylistTracks(playlistId);
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  const target = e.target as HTMLElement | null;
+  const tag = target?.tagName?.toLowerCase();
+  const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable;
+
+  if (e.key === 'Escape') {
+    if (!modalOverlay.classList.contains('hidden')) { closeModal(); return; }
+    if (!panel.classList.contains('hidden')) { panel.classList.add('hidden'); return; }
+    if (!drawer.classList.contains('hidden')) { drawer.classList.add('hidden'); return; }
+    return;
+  }
+
+  if (isTyping) return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    togglePlayPause();
+  } else if (e.key === '/') {
+    e.preventDefault();
+    openSearchView();
+  } else if (e.key === 'm' || e.key === 'M') {
+    activeDeck.muted = !activeDeck.muted;
+    standbyDeck.muted = activeDeck.muted;
+    showToast(activeDeck.muted ? 'Son coupé' : 'Son rétabli');
+  } else if (e.key === 'l' || e.key === 'L') {
+    if (queue[queueIdx]) openLyricsView();
+  } else if (e.key === 'q' || e.key === 'Q') {
+    openQueueView();
+  } else if (e.key === 'ArrowRight' && e.shiftKey) {
+    const nextIdx = getNextQueueIndex();
+    if (nextIdx >= 0) playQueue(queue, nextIdx);
+  } else if (e.key === 'ArrowLeft' && e.shiftKey) {
+    if (queueIdx > 0) playQueue(queue, queueIdx - 1);
+  } else if (e.key === 'ArrowRight') {
+    seekTo(getEffectiveTime() + 10);
+  } else if (e.key === 'ArrowLeft') {
+    seekTo(getEffectiveTime() - 10);
+  }
+});

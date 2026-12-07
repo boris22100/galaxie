@@ -87,6 +87,9 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/playlists", s.handlePlaylists)
 	mux.HandleFunc("POST /api/v1/playlists", s.handleCreatePlaylist)
 	mux.HandleFunc("GET /api/v1/playlists/{id}", s.handlePlaylistTracks)
+	mux.HandleFunc("PUT /api/v1/playlists/{id}", s.handleRenamePlaylist)
+	mux.HandleFunc("POST /api/v1/playlists/{id}/duplicate", s.handleDuplicatePlaylist)
+	mux.HandleFunc("PUT /api/v1/playlists/{id}/reorder", s.handleReorderPlaylist)
 	mux.HandleFunc("DELETE /api/v1/playlists/{id}", s.handleDeletePlaylist)
 	mux.HandleFunc("POST /api/v1/playlists/{id}/tracks", s.handleAddPlaylistTrack)
 	mux.HandleFunc("DELETE /api/v1/playlists/{id}/tracks/{trackId}", s.handleRemovePlaylistTrack)
@@ -103,6 +106,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/admin/scan/status", s.handleScanStatus)
 	mux.HandleFunc("PUT /api/v1/admin/albums/{id}", s.handleUpdateAlbum)
 	mux.HandleFunc("POST /api/v1/admin/albums/{id}/cover", s.handleUpdateAlbumCover)
+	mux.HandleFunc("PUT /api/v1/admin/tracks/{id}", s.handleUpdateTrack)
+	mux.HandleFunc("POST /api/v1/admin/cleanup-orphans", s.handleCleanupOrphans)
 }
 
 const trackSelectForUser = `
@@ -1408,4 +1413,166 @@ func (s *Server) scrobbleTrack(uid, tid int64) {
 	if err == nil && resp != nil {
 		resp.Body.Close()
 	}
+}
+
+func (s *Server) handleRenamePlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	pid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		http.Error(w, "nom requis", 400)
+		return
+	}
+	res, err := s.DB.Exec(`UPDATE playlists SET name = ? WHERE id = ? AND user_id = ?`, strings.TrimSpace(body.Name), pid, uid)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok", "id": pid, "name": strings.TrimSpace(body.Name)})
+}
+
+func (s *Server) handleDuplicatePlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	pid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var origName string
+	if err := s.DB.QueryRow(`SELECT name FROM playlists WHERE id = ? AND user_id = ?`, pid, uid).Scan(&origName); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	newName := origName + " (copie)"
+	res, err := s.DB.Exec(`INSERT INTO playlists (user_id, name) VALUES (?, ?)`, uid, newName)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	newID, _ := res.LastInsertId()
+	_, _ = s.DB.Exec(`
+		INSERT INTO playlist_tracks (playlist_id, track_id, position)
+		SELECT ?, track_id, position FROM playlist_tracks WHERE playlist_id = ?
+	`, newID, pid)
+	writeJSON(w, map[string]any{"status": "ok", "id": newID, "name": newName})
+}
+
+func (s *Server) handleReorderPlaylist(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	pid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var owner int64
+	if err := s.DB.QueryRow(`SELECT user_id FROM playlists WHERE id = ?`, pid).Scan(&owner); err != nil || owner != uid {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	var body struct {
+		TrackIDs []int64 `json:"track_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer tx.Rollback()
+	for idx, tid := range body.TrackIDs {
+		_, _ = tx.Exec(`UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?`, idx+1, pid, tid)
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleUpdateTrack(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	var body struct {
+		Title  string `json:"title"`
+		Artist string `json:"artist"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	artist := strings.TrimSpace(body.Artist)
+	if title == "" {
+		http.Error(w, "titre requis", 400)
+		return
+	}
+
+	var curArtistID int64
+	if err := s.DB.QueryRow(`SELECT artist_id FROM tracks WHERE id = ?`, id).Scan(&curArtistID); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	artistID := curArtistID
+	resolvedArtist := ""
+	if artist != "" {
+		sortName := strings.ToLower(artist)
+		_, _ = s.DB.Exec(`INSERT OR IGNORE INTO artists (name, sort_name) VALUES (?, ?)`, artist, sortName)
+		if err := s.DB.QueryRow(`SELECT id, name FROM artists WHERE name = ? OR LOWER(name) = LOWER(?) LIMIT 1`, artist, artist).
+			Scan(&artistID, &resolvedArtist); err != nil {
+			artistID = curArtistID
+		}
+	}
+	if resolvedArtist == "" {
+		_ = s.DB.QueryRow(`SELECT name FROM artists WHERE id = ?`, artistID).Scan(&resolvedArtist)
+	}
+
+	if _, err := s.DB.Exec(`UPDATE tracks SET title = ?, artist_id = ? WHERE id = ?`, title, artistID, id); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "ok", "id": id, "title": title, "artist": resolvedArtist})
+}
+
+func (s *Server) handleCleanupOrphans(w http.ResponseWriter, r *http.Request) {
+	resAlbums, err := s.DB.Exec(`DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	removedAlbums, _ := resAlbums.RowsAffected()
+
+	resArtists, err := s.DB.Exec(`
+		DELETE FROM artists
+		WHERE id NOT IN (SELECT DISTINCT artist_id FROM tracks)
+		  AND id NOT IN (SELECT DISTINCT artist_id FROM albums)
+	`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	removedArtists, _ := resArtists.RowsAffected()
+
+	writeJSON(w, map[string]any{
+		"status":          "ok",
+		"removed_albums":  removedAlbums,
+		"removed_artists": removedArtists,
+	})
 }

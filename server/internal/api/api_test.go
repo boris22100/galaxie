@@ -176,3 +176,71 @@ func TestAPIv073SmartPlaylistsStatsAndScrobble(t *testing.T) {
 		t.Fatalf("stats enrichies inattendues: %+v", stats)
 	}
 }
+
+func TestAPIv074PlaylistOpsTrackEditAndOrphanCleanup(t *testing.T) {
+	conn, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer conn.Close()
+
+	_, _ = conn.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`)
+	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('Old Artist', 'old artist')`)
+	ar1, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre) VALUES (?, 'Album 1', 2000, 'Rock')`, ar1)
+	al1, _ := res.LastInsertId()
+	res, _ = conn.Exec(`
+		INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format)
+		VALUES (?, ?, 'Old Title', 1, 1, 180000, '/music/t1.flac', 500, 500, 'flac')
+	`, al1, ar1)
+	tr1, _ := res.LastInsertId()
+
+	// Créer un album et un artiste orphelins
+	res, _ = conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('Orphan Artist', 'orphan artist')`)
+	arOrphan, _ := res.LastInsertId()
+	_, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre) VALUES (?, 'Orphan Album', 1995, 'Pop')`, arOrphan)
+
+	srv := &Server{DB: conn, MusicDir: "/music"}
+	mux := http.NewServeMux()
+	srv.RegisterRoutes(mux)
+
+	// 1. Édition de piste + changement d'artiste
+	updTr := bytes.NewBufferString(`{"title":"New Title","artist":"New Artist"}`)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/admin/tracks/1", updTr))
+	if rr.Code != 200 {
+		t.Fatalf("PUT /admin/tracks/1 status %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// 2. Nettoyage orphelins
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("POST", "/api/v1/admin/cleanup-orphans", nil))
+	if rr.Code != 200 {
+		t.Fatalf("POST /cleanup-orphans status %d", rr.Code)
+	}
+	var cleanResp struct {
+		RemovedAlbums  int64 `json:"removed_albums"`
+		RemovedArtists int64 `json:"removed_artists"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &cleanResp)
+	if cleanResp.RemovedAlbums != 1 || cleanResp.RemovedArtists != 1 {
+		t.Fatalf("attendu 1 album et 1 artiste orphelin supprimés, obtenu %+v", cleanResp)
+	}
+
+	// 3. Playlist : création, renommage, duplication
+	plRes, _ := conn.Exec(`INSERT INTO playlists (user_id, name) VALUES (1, 'Mix A')`)
+	plID, _ := plRes.LastInsertId()
+	_, _ = conn.Exec(`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, 1)`, plID, tr1)
+
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/playlists/1", bytes.NewBufferString(`{"name":"Mix A Renamed"}`)))
+	if rr.Code != 200 {
+		t.Fatalf("PUT /playlists/1 status %d", rr.Code)
+	}
+
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("POST", "/api/v1/playlists/1/duplicate", nil))
+	if rr.Code != 200 {
+		t.Fatalf("POST /playlists/1/duplicate status %d", rr.Code)
+	}
+}
