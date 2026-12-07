@@ -652,7 +652,7 @@ function openPanel(title: string) {
   panel.classList.remove('hidden');
 }
 
-async function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, groupByDisc = false) {
+function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, groupByDisc = false) {
   if (headerHtml) {
     const div = document.createElement('div');
     div.innerHTML = headerHtml;
@@ -1112,53 +1112,52 @@ async function openStatsView() {
   }
 }
 
-async function openSettingsView() {
+function openSettingsView() {
   openPanel('Paramètres');
   const curTheme = localStorage.getItem('galaxie-theme') || document.documentElement.getAttribute('data-theme') || 'bowiz';
   const curQ = localStorage.getItem('galaxie-quality') || 'original';
-  const curCf = localStorage.getItem('galaxie-crossfade') || '0';
-  const curOffQ = getOfflineQuality();
-  const offCount = Object.keys(getOfflineTracksMap()).length;
-  const syncCount = getSyncQueue().length;
-
   panelBody.innerHTML = `
+    <div class="list-title">THÈME VISUEL</div>
     <div class="settings-section-title">THÈME VISUEL</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${curTheme === 'bowiz' ? 'pill-dark' : 'pill-light'}" data-set-theme="bowiz">❖ BoWiz</button>
       <button class="pill ${curTheme === 'dark' ? 'pill-dark' : 'pill-light'}" data-set-theme="dark">☾ Sombre</button>
       <button class="pill ${curTheme === 'light' ? 'pill-dark' : 'pill-light'}" data-set-theme="light">☀ Clair</button>
     </div>
 
+    <div class="list-title">QUALITÉ AUDIO (STREAMING)</div>
     <div class="settings-section-title">QUALITÉ AUDIO (STREAMING)</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${curQ === 'original' ? 'pill-dark' : 'pill-light'}" data-set-quality="original">Original (Direct Play)</button>
       <button class="pill ${curQ === '256' ? 'pill-dark' : 'pill-light'}" data-set-quality="256">Opus 256k</button>
       <button class="pill ${curQ === '128' ? 'pill-dark' : 'pill-light'}" data-set-quality="128">Mobile 128k</button>
     </div>
 
+        <div class="list-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
     <div class="settings-section-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
-    <div class="theme-row">
-      <button class="pill ${curCf === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>
-      <button class="pill ${curCf === '2' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="2">2s</button>
-      <button class="pill ${curCf === '4' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="4">4s</button>
-      <button class="pill ${curCf === '6' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="6">6s</button>
+<div class="theme-row">
+      <button class="pill ${(localStorage.getItem('galaxie-crossfade') || '0') === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') === '2' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="2">2s</button>
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') === '4' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="4">4s</button>
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') === '6' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="6">6s</button>
     </div>
 
+    <div class="list-title">NORMALISATION AUDIO (REPLAYGAIN)</div>
     <div class="settings-section-title">NORMALISATION AUDIO (REPLAYGAIN)</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${rgMode === 'off' ? 'pill-dark' : 'pill-light'}" data-set-rg="off">Désactivé</button>
       <button class="pill ${rgMode === 'track' ? 'pill-dark' : 'pill-light'}" data-set-rg="track">Piste</button>
       <button class="pill ${rgMode === 'album' ? 'pill-dark' : 'pill-light'}" data-set-rg="album">Album</button>
     </div>
-    <div id="rg-preamp-box" class="${rgMode === 'off' ? 'hidden' : ''}">
-      <div class="list-sub" style="margin-bottom:6px">Préampli ReplayGain : <strong id="rg-preamp-val">${rgPreampDb > 0 ? '+' : ''}${rgPreampDb} dB</strong></div>
-      <div class="theme-row">
-        ${[-6, -3, 0, 3, 6].map(v => `<button class="pill ${rgPreampDb === v ? 'pill-dark' : 'pill-light'}" data-set-rg-preamp="${v}">${v > 0 ? '+' + v : v} dB</button>`).join('')}
-      </div>
-    </div>
-
-    <div class="settings-section-title">MINUTEUR DE VEILLE (SLEEP TIMER)</div>
+    ${rgMode !== 'off' ? `
+    <div class="list-sub" style="margin-bottom:6px">Préampli ReplayGain : <strong>${rgPreampDb > 0 ? '+' : ''}${rgPreampDb} dB</strong></div>
     <div class="theme-row">
+      ${[-6, -3, 0, 3, 6].map(v => `<button class="pill ${rgPreampDb === v ? 'pill-dark' : 'pill-light'}" data-set-rg-preamp="${v}">${v > 0 ? '+' + v : v} dB</button>`).join('')}
+    </div>` : ''}
+
+    <div class="list-title">MINUTEUR DE VEILLE (SLEEP TIMER)</div>
+    <div class="settings-section-title">MINUTEUR DE VEILLE (SLEEP TIMER)</div>
+<div class="theme-row">
       <button class="pill ${sleepMode === 'off' ? 'pill-dark' : 'pill-light'}" data-set-sleep="off">Désactivé</button>
       <button class="pill ${sleepMode === 'end-of-track' ? 'pill-dark' : 'pill-light'}" data-set-sleep="end-of-track">Fin du titre</button>
       <button class="pill pill-light" data-set-sleep="15">15 min</button>
@@ -1167,23 +1166,26 @@ async function openSettingsView() {
       <button class="pill pill-light" data-set-sleep="60">60 min</button>
     </div>
 
+    <div class="list-title">QUALITÉ HORS-LIGNE (TÉLÉCHARGEMENT)</div>
     <div class="settings-section-title">QUALITÉ HORS-LIGNE (TÉLÉCHARGEMENT)</div>
-    <div class="theme-row">
-      <button class="pill ${curOffQ === 'original' ? 'pill-dark' : 'pill-light'}" data-set-off-q="original">Original (Lossless)</button>
-      <button class="pill ${curOffQ === '256' ? 'pill-dark' : 'pill-light'}" data-set-off-q="256">Opus 256k</button>
-      <button class="pill ${curOffQ === '128' ? 'pill-dark' : 'pill-light'}" data-set-off-q="128">Opus 128k (Compact)</button>
+<div class="theme-row">
+      <button class="pill ${getOfflineQuality() === 'original' ? 'pill-dark' : 'pill-light'}" data-set-off-q="original">Original (Lossless)</button>
+      <button class="pill ${getOfflineQuality() === '256' ? 'pill-dark' : 'pill-light'}" data-set-off-q="256">Opus 256k</button>
+      <button class="pill ${getOfflineQuality() === '128' ? 'pill-dark' : 'pill-light'}" data-set-off-q="128">Opus 128k (Compact)</button>
     </div>
 
+    <div class="list-title">STOCKAGE HORS-LIGNE</div>
     <div class="settings-section-title">STOCKAGE HORS-LIGNE</div>
-    <div class="theme-row">
-      <button id="btn-view-offline" class="pill pill-light">⬇ TITRES EN CACHE (${offCount})</button>
+<div class="theme-row">
+      <button id="btn-view-offline" class="pill pill-light">⬇ TITRES EN CACHE (${Object.keys(getOfflineTracksMap()).length})</button>
       <button id="btn-clear-offline" class="pill pill-light">✕ VIDER LE CACHE AUDIO</button>
-      <button id="btn-flush-sync" class="pill pill-dark ${syncCount ? '' : 'hidden'}">↻ SYNCHRONISER (${syncCount})</button>
+      ${getSyncQueue().length ? `<button id="btn-flush-sync" class="pill pill-dark">↻ SYNCHRONISER (${getSyncQueue().length})</button>` : ''}
     </div>
     <div id="offline-storage-info" class="list-sub"></div>
 
+    <div class="list-title">BIBLIOTHÈQUE</div>
     <div class="settings-section-title">BIBLIOTHÈQUE</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button id="btn-scan-inc" class="pill pill-dark">⚡ SCAN RAPIDE (INCRÉMENTAL)</button>
       <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
       <button id="btn-cleanup-orphans" class="pill pill-light">🧹 NETTOYER ORPHELINS</button>
@@ -1194,73 +1196,35 @@ async function openSettingsView() {
     <div id="admin-users-section"></div>
   `;
 
-  const markGroup = (selector: string, matchVal: string, attr: string) => {
-    panelBody.querySelectorAll(selector).forEach(el => {
-      const btn = el as HTMLElement;
-      const active = (btn.dataset[attr] || '') === matchVal;
-      btn.classList.toggle('pill-dark', active);
-      btn.classList.toggle('pill-light', !active);
-    });
-  };
-
-  const refreshOfflineSummary = () => {
-    const offlineInfo = document.getElementById('offline-storage-info');
-    const countBtn = document.getElementById('btn-view-offline');
-    const flushBtn = document.getElementById('btn-flush-sync');
-    const curOffMap = getOfflineTracksMap();
-    const c = Object.keys(curOffMap).length;
-    const p = getSyncQueue().length;
-    if (countBtn) countBtn.textContent = `⬇ TITRES EN CACHE (${c})`;
-    if (flushBtn) {
-      flushBtn.textContent = `↻ SYNCHRONISER (${p})`;
-      flushBtn.classList.toggle('hidden', p === 0);
-    }
-    if (!offlineInfo) return;
-    const syncSuffix = p ? ` · ${p} action(s) en attente de synchro` : ' · synchro à jour';
-    offlineInfo.textContent = `${c} piste(s) hors-ligne${syncSuffix}`;
-    if (navigator.storage?.estimate) {
-      navigator.storage.estimate().then(est => {
-        if (!document.getElementById('offline-storage-info')) return;
-        const mb = est.usage ? (est.usage / (1024 * 1024)).toFixed(1) : '0';
-        offlineInfo.textContent = `${c} piste(s) hors-ligne · ~${mb} Mo sur l'appareil${syncSuffix}`;
-      }).catch(() => {});
-    }
-  };
-
   panelBody.querySelectorAll('[data-set-theme]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const t = (btn as HTMLElement).dataset.setTheme || 'bowiz';
-      applyTheme(t);
-      markGroup('[data-set-theme]', t, 'setTheme');
-    });
+    btn.addEventListener('click', () => { applyTheme((btn as HTMLElement).dataset.setTheme!); openSettingsView(); });
   });
 
-  panelBody.querySelectorAll('[data-set-quality]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const q = (btn as HTMLElement).dataset.setQuality || 'original';
-      localStorage.setItem('galaxie-quality', q);
-      markGroup('[data-set-quality]', q, 'setQuality');
-    });
-  });
-
-  panelBody.querySelectorAll('[data-set-crossfade]').forEach(btn => {
+    panelBody.querySelectorAll('[data-set-crossfade]').forEach(btn => {
     btn.addEventListener('click', () => {
       const v = (btn as HTMLElement).dataset.setCrossfade || '0';
       localStorage.setItem('galaxie-crossfade', v);
       crossfadeSec = Number(v);
       scheduleCrossfade();
-      markGroup('[data-set-crossfade]', v, 'setCrossfade');
+      openSettingsView();
+    });
+  });
+
+  panelBody.querySelectorAll('[data-set-quality]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const q = (btn as HTMLElement).dataset.setQuality!;
+      localStorage.setItem('galaxie-quality', q);
+      openSettingsView();
     });
   });
 
   panelBody.querySelectorAll('[data-set-rg]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const m = ((btn as HTMLElement).dataset.setRg || 'off') as ReplayGainMode;
-      rgMode = m;
+      const m = (btn as HTMLElement).dataset.setRg as ReplayGainMode;
+      rgMode = m || 'off';
       localStorage.setItem('galaxie-rg-mode', rgMode);
       activeDeck.volume = computeTargetVolume(queue[queueIdx]);
-      markGroup('[data-set-rg]', rgMode, 'setRg');
-      document.getElementById('rg-preamp-box')?.classList.toggle('hidden', rgMode === 'off');
+      openSettingsView();
     });
   });
 
@@ -1269,9 +1233,7 @@ async function openSettingsView() {
       rgPreampDb = Number((btn as HTMLElement).dataset.setRgPreamp || '0');
       localStorage.setItem('galaxie-rg-preamp', String(rgPreampDb));
       activeDeck.volume = computeTargetVolume(queue[queueIdx]);
-      markGroup('[data-set-rg-preamp]', String(rgPreampDb), 'setRgPreamp');
-      const valEl = document.getElementById('rg-preamp-val');
-      if (valEl) valEl.textContent = `${rgPreampDb > 0 ? '+' : ''}${rgPreampDb} dB`;
+      openSettingsView();
     });
   });
 
@@ -1280,19 +1242,23 @@ async function openSettingsView() {
       const val = (btn as HTMLElement).dataset.setSleep || 'off';
       if (val === 'off' || val === 'end-of-track') setSleepTimer(val);
       else setSleepTimer(Number(val));
-      markGroup('[data-set-sleep]', val, 'setSleep');
+      openSettingsView();
     });
   });
 
-  panelBody.querySelectorAll('[data-set-off-q]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const oq = (btn as HTMLElement).dataset.setOffQ || 'original';
-      localStorage.setItem(OFFLINE_QUALITY_KEY, oq);
-      markGroup('[data-set-off-q]', oq, 'setOffQ');
-    });
-  });
-
-  refreshOfflineSummary();
+  const offlineInfo = document.getElementById('offline-storage-info');
+  if (offlineInfo) {
+    const pendingCount = getSyncQueue().length;
+    const syncSuffix = pendingCount ? ` · ${pendingCount} action(s) en attente de synchro` : ' · synchro à jour';
+    const baseCount = Object.keys(getOfflineTracksMap()).length;
+    offlineInfo.textContent = `${baseCount} piste(s) hors-ligne${syncSuffix}`;
+    if (navigator.storage?.estimate) {
+      navigator.storage.estimate().then(est => {
+        const mb = est.usage ? (est.usage / (1024 * 1024)).toFixed(1) : '0';
+        offlineInfo.textContent = `${baseCount} piste(s) hors-ligne · ~${mb} Mo sur l'appareil${syncSuffix}`;
+      }).catch(() => {});
+    }
+  }
 
   document.getElementById('btn-view-offline')?.addEventListener('click', () => {
     const cachedList = Object.values(getOfflineTracksMap());
@@ -1303,12 +1269,19 @@ async function openSettingsView() {
   document.getElementById('btn-clear-offline')?.addEventListener('click', async () => {
     const ids = Object.keys(getOfflineTracksMap()).map(Number);
     await removeTracksOffline(ids);
-    refreshOfflineSummary();
+    openSettingsView();
+  });
+
+  panelBody.querySelectorAll('[data-set-off-q]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localStorage.setItem(OFFLINE_QUALITY_KEY, (btn as HTMLElement).dataset.setOffQ || 'original');
+      openSettingsView();
+    });
   });
 
   document.getElementById('btn-flush-sync')?.addEventListener('click', async () => {
     await flushSyncQueue(true);
-    refreshOfflineSummary();
+    openSettingsView();
   });
 
   const out = document.getElementById('scan-result')!;
@@ -1325,12 +1298,10 @@ async function openSettingsView() {
     await fetch('/api/v1/admin/scan', { method: 'POST' });
     pollStatus();
   });
-
   document.getElementById('btn-scan-full')!.addEventListener('click', async () => {
     await fetch('/api/v1/admin/scan?full=1', { method: 'POST' });
     pollStatus();
   });
-
   document.getElementById('btn-cleanup-orphans')?.addEventListener('click', async () => {
     const res = await fetch('/api/v1/admin/cleanup-orphans', { method: 'POST' });
     if (res.ok) {
@@ -1339,24 +1310,10 @@ async function openSettingsView() {
       if (mode === 'globe') showGlobe();
     }
   });
-
   pollStatus();
   renderScrobbleSettings();
   renderUserSessions();
   renderAdminUsers();
-}
-
-
-
-// --- Fonctions lecteurs & playlists restaurées depuis v0.7.4 (c7475c5) ---
-function updateNowPlayingUI(t: Track) {
-  nowPlayingTitle.textContent = t.title;
-  const specs = formatAudioSpecs(t);
-  nowPlayingArtist.innerHTML = `${escapeHtml(t.artist)} — ${escapeHtml(t.album)}${specs ? ` <span class="audio-specs">· ${specs}</span>` : ''}${formatSleepBadge()}`;
-  playerCover.src = t.cover_hash ? mediaUrl(`/api/v1/covers/${t.cover_hash}`) : fallbackDataUrl(t.album, t.artist);
-  syncPlayerFavUI(t.is_favorite);
-  statusLabel.classList.add('hidden');
-  playerBar.classList.remove('hidden');
 }
 
 async function refreshPlaylists() {
@@ -1370,6 +1327,17 @@ async function refreshPlaylists() {
     b.addEventListener('click', () => openPlaylistTracks(p.id));
     box.appendChild(b);
   });
+}
+
+// --- Lecteur Audio (Double-Platine Gapless A/B + ReplayGain) ---
+function updateNowPlayingUI(t: Track) {
+  nowPlayingTitle.textContent = t.title;
+  const specs = formatAudioSpecs(t);
+  nowPlayingArtist.innerHTML = `${escapeHtml(t.artist)} — ${escapeHtml(t.album)}${specs ? ` <span class="audio-specs">· ${specs}</span>` : ''}${formatSleepBadge()}`;
+  playerCover.src = t.cover_hash ? mediaUrl(`/api/v1/covers/${t.cover_hash}`) : fallbackDataUrl(t.album, t.artist);
+  syncPlayerFavUI(t.is_favorite);
+  statusLabel.classList.add('hidden');
+  playerBar.classList.remove('hidden');
 }
 
 function playQueue(tracks: Track[], index: number) {
@@ -1443,6 +1411,204 @@ async function togglePlayPause() {
   else activeDeck.pause();
 }
 
+let lastMediaPosSync = 0;
+
+function bindDeckEvents(deck: HTMLAudioElement) {
+  deck.addEventListener('play', () => {
+    if (deck !== activeDeck) return;
+    btnPlay.textContent = 'PAUSE ❚❚';
+    btnPlayerPlay.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+    playerDisc.classList.add('spinning');
+    if (hasActiveEq() || audioCtx) ensureAudioGraph();
+    updateMediaSession();
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+  });
+
+  deck.addEventListener('pause', () => {
+    if (deck !== activeDeck) return;
+    btnPlay.textContent = 'ÉCOUTER ▶';
+    btnPlayerPlay.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    playerDisc.classList.remove('spinning');
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    savePlaybackState(true);
+  });
+
+  deck.addEventListener('timeupdate', () => {
+    if (deck !== activeDeck) return;
+    const dur = getEffectiveDuration();
+    const cur = getEffectiveTime();
+    if (dur > 0) {
+      playerSeek.value = String(Math.min(100, (cur / dur) * 100));
+    }
+    refreshTimeReadout();
+    syncActiveLyric();
+    savePlaybackState(false);
+
+    const nowMs = Date.now();
+    if (nowMs - lastMediaPosSync > 1000 && 'mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && dur > 0) {
+      lastMediaPosSync = nowMs;
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: dur,
+          playbackRate: activeDeck.playbackRate || 1,
+          position: Math.max(0, Math.min(cur, dur)),
+        });
+      } catch {
+        // Ignorer une position transitoire
+      }
+    }
+  });
+
+  deck.addEventListener('loadedmetadata', () => {
+    if (deck !== activeDeck) return;
+    updateMediaSession();
+    const dur = getEffectiveDuration();
+    if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && dur > 0) {
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: dur,
+          playbackRate: activeDeck.playbackRate || 1,
+          position: Math.max(0, Math.min(getEffectiveTime(), dur)),
+        });
+      } catch {}
+    }
+  });
+
+  deck.addEventListener('ended', () => {
+    if (deck !== activeDeck) return;
+    if (sleepMode === 'end-of-track') {
+      triggerSleepStop();
+      return;
+    }
+    if (!queue.length) return;
+    if (repeatMode === 'one') {
+      seekOffset = 0;
+      activeDeck.currentTime = 0;
+      activeDeck.play().catch(() => {});
+      return;
+    }
+    const nextIdx = getNextQueueIndex();
+    if (nextIdx >= 0 && queue[nextIdx]) {
+      if (preloadedTrackId === queue[nextIdx].id && standbyDeck.src) {
+        commitStandbyTransition(nextIdx, computeTargetVolume(queue[nextIdx]));
+        gaplessSwapped = false;
+      } else {
+        playQueue(queue, nextIdx);
+      }
+    }
+  });
+}
+
+bindDeckEvents(deckA);
+bindDeckEvents(deckB);
+
+playerSeek.addEventListener('input', () => {
+  const dur = getEffectiveDuration();
+  if (dur > 0) {
+    seekTo((Number(playerSeek.value) / 100) * dur);
+  }
+});
+
+document.getElementById('btn-prev')!.addEventListener('click', () => {
+  if (getEffectiveTime() > 3) {
+    seekTo(0);
+    return;
+  }
+  if (queueIdx > 0) playQueue(queue, queueIdx - 1);
+});
+document.getElementById('btn-next')!.addEventListener('click', () => {
+  const nextIdx = getNextQueueIndex();
+  if (nextIdx >= 0) playQueue(queue, nextIdx);
+});
+btnPlay.addEventListener('click', togglePlayPause);
+btnPlayerPlay.addEventListener('click', togglePlayPause);
+btnPlayerFav.addEventListener('click', () => {
+  const current = queue[queueIdx];
+  if (current) toggleFavorite(current);
+});
+
+// --- Événements Menu & Drawer ---
+btnMenu.addEventListener('click', () => drawer.classList.toggle('hidden'));
+btnHome.addEventListener('click', showGlobe);
+document.getElementById('btn-close-drawer')!.addEventListener('click', () => drawer.classList.add('hidden'));
+document.getElementById('btn-close-panel')!.addEventListener('click', () => panel.classList.add('hidden'));
+
+document.getElementById('btn-new-playlist')!.addEventListener('click', () => {
+  openCreatePlaylistModal();
+});
+
+document.getElementById('btn-import-playlist')?.addEventListener('click', () => {
+  openImportPlaylistModal();
+});
+
+function openImportPlaylistModal() {
+  modalTitle.textContent = 'IMPORTER UNE PLAYLIST (.M3U8)';
+  modalBody.innerHTML = `
+    <label class="list-sub">Nom (optionnel, détecté depuis #PLAYLIST sinon)</label>
+    <input id="m-imp-name" class="search-input" type="text" placeholder="Ex : Roadtrip Bretagne" />
+    <label class="list-sub">Fichier .m3u / .m3u8</label>
+    <input id="m-imp-file" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain" class="list-sub" />
+    <div id="m-imp-err" class="auth-error"></div>
+  `;
+  modalActions.innerHTML = `
+    <button id="m-cancel" class="pill pill-light">ANNULER</button>
+    <button id="m-ok" class="pill pill-dark">IMPORTER</button>
+  `;
+  modalOverlay.classList.remove('hidden');
+
+  const nameIn = document.getElementById('m-imp-name') as HTMLInputElement;
+  const fileIn = document.getElementById('m-imp-file') as HTMLInputElement;
+  const errEl = document.getElementById('m-imp-err')!;
+
+  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
+  document.getElementById('m-ok')!.addEventListener('click', async () => {
+    errEl.textContent = '';
+    const file = fileIn.files?.[0];
+    if (!file) {
+      errEl.textContent = 'Sélectionne un fichier .m3u ou .m3u8.';
+      return;
+    }
+    const content = await file.text();
+    const fallbackName = file.name.replace(/\.(m3u8?|txt)$/i, '');
+    const res = await fetch('/api/v1/playlists/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: nameIn.value.trim() || fallbackName, content }),
+    });
+    if (!res.ok) {
+      errEl.textContent = await res.text();
+      return;
+    }
+    const data = await res.json();
+    closeModal();
+    await refreshPlaylists();
+    showToast(`Playlist « ${data.name} » : ${data.matched}/${data.total} titre(s) reconnus`);
+    if (data.id) openPlaylistTracks(data.id);
+  });
+}
+
+drawer.querySelectorAll('[data-nav]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const nav = (btn as HTMLElement).dataset.nav;
+    if (nav === 'albums') showGlobe();
+    else if (nav === 'all-songs') { openPanel('Tous les titres'); renderTrackList(await fetch('/api/v1/tracks').then(r => r.json())); }
+    else if (nav === 'artists') openArtistsView();
+    else if (nav === 'genres') openGenresView();
+    else if (nav === 'years') openYearsView();
+    else if (nav === 'playlists-orbit') openPlaylistsOrbit();
+    else if (nav === 'smart-playlists') openSmartPlaylistsView();
+    else if (nav === 'favorites') { openPanel('Favoris'); renderTrackList(await fetch('/api/v1/favorites').then(r => r.json())); }
+    else if (nav === 'recent') { openPanel('Écoutés récemment'); renderTrackList(await fetch('/api/v1/recent').then(r => r.json())); }
+    else if (nav === 'offline') {
+      const cachedList = Object.values(getOfflineTracksMap());
+      openPanel(`Hors-ligne (${cachedList.length})`);
+      renderTrackList(cachedList);
+    }
+    else if (nav === 'stats') openStatsView();
+    else if (nav === 'settings') openSettingsView();
+  });
+});
+
 // --- Raycasting 3D ---
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
@@ -1473,7 +1639,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-async function animate() {
+function animate() {
   requestAnimationFrame(animate);
   if (mode === 'globe') {
     // Le globe s'arrête de tourner pendant la lecture
@@ -1748,7 +1914,7 @@ function openQueueView() {
 btnQueue.addEventListener('click', openQueueView);
 
 // Recherche instantanée
-async function openSearchView() {
+function openSearchView() {
   openPanel('Rechercher');
   panelBody.innerHTML = `
     <input id="search-input" class="search-input" type="search" placeholder="Artiste, album ou titre..." autofocus />
@@ -2033,7 +2199,7 @@ function openConfirmModal(message: string, onConfirm: () => Promise<void> | void
   });
 }
 
-async function openCreatePlaylistModal() {
+function openCreatePlaylistModal() {
   modalTitle.textContent = 'NOUVELLE PLAYLIST';
   modalBody.innerHTML = `<input id="m-pl-name" class="search-input" type="text" placeholder="Nom de la playlist..." />`;
   modalActions.innerHTML = `
@@ -2056,7 +2222,7 @@ async function openCreatePlaylistModal() {
   });
 }
 
-async function openAddToPlaylistModal(track: Track) {
+function openAddToPlaylistModal(track: Track) {
   modalTitle.textContent = 'AJOUTER À UNE PLAYLIST';
   if (!playlistsCache.length) {
     modalBody.innerHTML = `<div class="list-sub">Aucune playlist pour le moment.</div>`;
@@ -2085,7 +2251,7 @@ async function openAddToPlaylistModal(track: Track) {
   document.getElementById('m-cancel')!.addEventListener('click', closeModal);
 }
 
-async function openCreateUserModal() {
+function openCreateUserModal() {
   modalTitle.textContent = 'NOUVEL UTILISATEUR';
   modalBody.innerHTML = `
     <input id="m-u-name" class="search-input" type="text" placeholder="Identifiant" />
@@ -2338,7 +2504,7 @@ function openEqualizerView() {
 document.getElementById('btn-eq')?.addEventListener('click', openEqualizerView);
 
 // --- v0.3.3 : Édition manuelle d'album (admin) ---
-async function openEditAlbumModal(album: Album) {
+function openEditAlbumModal(album: Album) {
   modalTitle.textContent = 'ÉDITER L’ALBUM';
   modalBody.innerHTML = `
     <label class="list-sub">Titre de l’album</label>
@@ -2689,7 +2855,7 @@ function openEditTrackModal(track: Track, onSaved?: () => void) {
   });
 }
 
-async function openRenamePlaylistModal(playlistId: number, currentName: string) {
+function openRenamePlaylistModal(playlistId: number, currentName: string) {
   modalTitle.textContent = 'RENOMMER LA PLAYLIST';
   modalBody.innerHTML = `
     <label class="list-sub">Nouveau nom</label>
