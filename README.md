@@ -3,6 +3,7 @@
 **Galaxie** est une plateforme de streaming musical auto-hébergée, légère et souveraine, combinant une interface Web/PWA 3D (Three.js), des clients Desktop natifs (Linux/Windows via Tauri v2) et une application Android.
 
 > 📋 Historique complet des versions : consulter le **[CHANGELOG.md](./CHANGELOG.md)**.
+> 🔒 Politique de sécurité et signalement de CVE : **[SECURITY.md](./SECURITY.md)**.
 
 ---
 
