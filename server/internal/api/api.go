@@ -48,6 +48,8 @@ type TrackDTO struct {
 	TrackNum   int    `json:"track_num"`
 	DurationMs int    `json:"duration_ms"`
 	Format     string `json:"format"`
+	SampleRate int    `json:"sample_rate,omitempty"`
+	BitDepth   int    `json:"bit_depth,omitempty"`
 	IsFavorite bool   `json:"is_favorite"`
 	PlayCount  int    `json:"play_count"`
 }
@@ -91,6 +93,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 
 const trackSelectForUser = `
 	SELECT t.id, t.album_id, t.title, ar.name, al.title, al.cover_hash, t.track_num, t.duration_ms, t.format,
+		       t.sample_rate, t.bit_depth,
 	       CASE WHEN uf.track_id IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
 	       COALESCE(up.play_count, 0) AS plays
 	FROM tracks t
@@ -545,7 +548,7 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 	for rows.Next() {
 		var t TrackDTO
 		var fav int
-		if rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DurationMs, &t.Format, &fav, &t.PlayCount) == nil {
+		if rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &fav, &t.PlayCount) == nil {
 			t.IsFavorite = fav == 1
 			res = append(res, t)
 		}

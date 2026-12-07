@@ -71,6 +71,8 @@ func migrate(conn *sql.DB) error {
 		file_size      INTEGER NOT NULL,
 		file_mtime     INTEGER NOT NULL,
 		format         TEXT NOT NULL,
+                sample_rate    INTEGER NOT NULL DEFAULT 0,
+                bit_depth      INTEGER NOT NULL DEFAULT 0,
 		is_favorite    INTEGER NOT NULL DEFAULT 0,
 		play_count     INTEGER NOT NULL DEFAULT 0,
 		last_played_at DATETIME
@@ -115,6 +117,8 @@ func migrate(conn *sql.DB) error {
 	alters := []string{
 		`ALTER TABLE tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN sample_rate INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN bit_depth INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tracks ADD COLUMN last_played_at DATETIME`,
 		`ALTER TABLE playlists ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE artists ADD COLUMN image_hash TEXT DEFAULT ''`,

@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 interface Album { id: number; artist_id: number; title: string; artist: string; genre: string; cover_hash: string; artist_image_hash?: string; }
-interface Track { id: number; album_id: number; title: string; artist: string; album: string; cover_hash: string; track_num: number; duration_ms: number; format: string; is_favorite: boolean; }
+interface Track { id: number; album_id: number; title: string; artist: string; album: string; cover_hash: string; track_num: number; duration_ms: number; format: string; sample_rate?: number; bit_depth?: number; is_favorite: boolean; }
 interface Playlist { id: number; name: string; track_count: number; }
 
 const container = document.getElementById('canvas-container')!;
@@ -80,6 +80,29 @@ const circleAlphaMap = createCircleAlphaMap();
 let mode: 'globe' | 'orbit' = 'globe';
 let globeSprites: { sprite: THREE.Sprite; album: Album }[] = [];
 let orbitNodes: { obj: THREE.Object3D; radius: number; angle: number; speed: number; onClick: () => void }[] = [];
+
+
+let crossfadeSec = Number(localStorage.getItem('galaxie-crossfade') || '0');
+let crossfadeTimer: number | null = null;
+let isFading = false;
+
+function scheduleCrossfade() {
+  if (crossfadeTimer) { window.clearInterval(crossfadeTimer); crossfadeTimer = null; }
+  isFading = false;
+  const baseVol = Number(playerVolume.value || '1');
+  if (crossfadeSec <= 0) { audio.volume = baseVol; return; }
+  audio.volume = baseVol;
+  crossfadeTimer = window.setInterval(() => {
+    if (audio.paused || !audio.duration || !isFinite(audio.duration)) return;
+    const rem = audio.duration - audio.currentTime;
+    if (rem <= crossfadeSec && rem > 0) {
+      isFading = true;
+      audio.volume = Math.max(0.02, baseVol * (rem / crossfadeSec));
+    } else if (!isFading) {
+      audio.volume = baseVol;
+    }
+  }, 150);
+}
 
 let queue: Track[] = [];
 let queueIdx = -1;
@@ -291,6 +314,20 @@ async function toggleFavorite(track: Track) {
   }
 }
 
+
+function formatAudioSpecs(t: Track): string {
+  const parts: string[] = [];
+  if (t.format) parts.push(t.format.toUpperCase());
+  if (t.bit_depth && t.bit_depth >= 16) parts.push(`${t.bit_depth}-bit`);
+  if (t.sample_rate && t.sample_rate > 0) {
+    const khz = t.sample_rate % 1000 === 0 ? `${t.sample_rate / 1000} kHz` : `${(t.sample_rate / 1000).toFixed(1)} kHz`;
+    parts.push(khz);
+  }
+  const isHiRes = (t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000);
+  const label = parts.join(' · ');
+  return isHiRes ? `<span class="hires-badge">HI-RES</span> ${label}` : label;
+}
+
 function syncPlayerFavUI(isFav: boolean) {
   btnPlayerFav.innerHTML = isFav ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
   btnPlayerFav.classList.toggle('active', isFav);
@@ -408,6 +445,14 @@ function openSettingsView() {
       <button class="pill ${curQ === '128' ? 'pill-dark' : 'pill-light'}" data-set-quality="128">Mobile 128k</button>
     </div>
 
+        <div class="list-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
+    <div class="theme-row">
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') || '0' === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') === '2' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="2">2s</button>
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') === '4' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="4">4s</button>
+      <button class="pill ${localStorage.getItem('galaxie-crossfade') === '6' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="6">6s</button>
+    </div>
+
     <div class="list-title">BIBLIOTHÈQUE</div>
     <div class="theme-row">
       <button id="btn-scan-inc" class="pill pill-dark">⚡ SCAN RAPIDE (INCRÉMENTAL)</button>
@@ -420,6 +465,16 @@ function openSettingsView() {
 
   panelBody.querySelectorAll('[data-set-theme]').forEach(btn => {
     btn.addEventListener('click', () => { applyTheme((btn as HTMLElement).dataset.setTheme!); openSettingsView(); });
+  });
+
+    panelBody.querySelectorAll('[data-set-crossfade]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const v = (btn as HTMLElement).dataset.setCrossfade || '0';
+      localStorage.setItem('galaxie-crossfade', v);
+      crossfadeSec = Number(v);
+      scheduleCrossfade();
+      openSettingsView();
+    });
   });
 
   panelBody.querySelectorAll('[data-set-quality]').forEach(btn => {
@@ -476,11 +531,14 @@ function playQueue(tracks: Track[], index: number) {
   const q = localStorage.getItem('galaxie-quality') || 'original';
   seekOffset = 0;
   audio.src = buildStreamUrl(t, 0);
-  audio.play().catch(() => {});
+  audio.volume = 1;
+  audio.play().then(() => { if (crossfadeSec > 0) { const target = Number(playerVolume.value || '1'); audio.volume = 0.05; let step = 0; const steps = Math.max(4, Math.round((crossfadeSec * 1000) / 80)); const iv = window.setInterval(() => { step++; audio.volume = Math.min(target, target * (step / steps)); if (step >= steps) window.clearInterval(iv); }, 80); } }).catch(() => {});
+  scheduleCrossfade();
   fetch(`/api/v1/tracks/${t.id}/play`, { method: 'POST' });
 
   nowPlayingTitle.textContent = t.title;
-  nowPlayingArtist.textContent = `${escapeHtml(t.artist)} — ${escapeHtml(t.album)}`;
+  const specs = formatAudioSpecs(t);
+  nowPlayingArtist.innerHTML = `${escapeHtml(t.artist)} — ${escapeHtml(t.album)}${specs ? ` <span class="audio-specs">· ${specs}</span>` : ''}`;
   playerCover.src = t.cover_hash ? mediaUrl(`/api/v1/covers/${t.cover_hash}`) : fallbackDataUrl(t.album, t.artist);
   syncPlayerFavUI(t.is_favorite);
   statusLabel.classList.add('hidden');
@@ -646,8 +704,8 @@ function updateMediaSession() {
   if (!t) return;
 
   const artworkUrl = t.cover_hash
-    ? `${window.location.origin}/api/v1/covers/${t.cover_hash}`
-    : `${window.location.origin}/icon-512.png`;
+    ? mediaUrl(`/api/v1/covers/${t.cover_hash}`)
+    : mediaUrl('/icon-512.png');
 
   navigator.mediaSession.metadata = new MediaMetadata({
     title: t.title,
@@ -1235,7 +1293,12 @@ function ensureAudioGraph() {
   prev.connect(audioCtx.destination);
 }
 
-audio.addEventListener('play', ensureAudioGraph);
+function hasActiveEq(): boolean {
+  return eqGains.some(g => Math.abs(g) > 0.01);
+}
+audio.addEventListener('play', () => {
+  if (hasActiveEq() || audioCtx) ensureAudioGraph();
+});
 
 function applyEqGains(gains: number[]) {
   eqGains = [...gains];

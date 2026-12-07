@@ -382,3 +382,21 @@ html, body {
   display: block;
   pointer-events: none;
 }
+
+/* --- v0.6.0 : Badge HI-RES --- */
+.hires-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: rgba(52, 211, 153, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  vertical-align: middle;
+}
+.audio-specs {
+  opacity: 0.85;
+  font-size: 0.85em;
+}

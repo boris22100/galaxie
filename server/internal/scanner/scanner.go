@@ -52,8 +52,16 @@ func GetStatus() Status {
 	return current
 }
 
+type ffprobeStream struct {
+	CodecType     string `json:"codec_type"`
+	SampleRate    string `json:"sample_rate"`
+	BitsPerSample int    `json:"bits_per_sample"`
+	BitsPerRaw    string `json:"bits_per_raw_sample"`
+}
+
 type ffprobeOutput struct {
-	Format struct {
+	Streams []ffprobeStream `json:"streams"`
+	Format  struct {
 		Duration string            `json:"duration"`
 		Tags     map[string]string `json:"tags"`
 	} `json:"format"`
@@ -132,7 +140,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 
-		artistName, albumTitle, genre, trackTitle, trackNum, durationMs := probeFile(path, rootDir, d.Name())
+		artistName, albumTitle, genre, trackTitle, trackNum, durationMs, sampleRate, bitDepth := probeFile(path, rootDir, d.Name())
 
 		artistImg := ensureArtistImage(artistName, coversDir, triedArtists)
 		artistID, err := upsertArtist(conn, artistName, artistImg)
@@ -158,17 +166,19 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 		}
 
 		_, err = conn.Exec(`
-			INSERT INTO tracks (album_id, artist_id, title, track_num, duration_ms, file_path, file_size, file_mtime, format)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(file_path) DO UPDATE SET
-				album_id=excluded.album_id,
-				artist_id=excluded.artist_id,
-				title=excluded.title,
-				track_num=excluded.track_num,
-				duration_ms=excluded.duration_ms,
-				file_size=excluded.file_size,
-				file_mtime=excluded.file_mtime
-		`, albumID, artistID, trackTitle, trackNum, durationMs, path, info.Size(), info.ModTime().Unix(), strings.TrimPrefix(ext, "."))
+			INSERT INTO tracks (album_id, artist_id, title, track_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					ON CONFLICT(file_path) DO UPDATE SET
+						album_id=excluded.album_id,
+						artist_id=excluded.artist_id,
+						title=excluded.title,
+						track_num=excluded.track_num,
+						duration_ms=excluded.duration_ms,
+						file_size=excluded.file_size,
+						file_mtime=excluded.file_mtime,
+						sample_rate=excluded.sample_rate,
+						bit_depth=excluded.bit_depth
+				`, albumID, artistID, trackTitle, trackNum, durationMs, path, info.Size(), info.ModTime().Unix(), strings.TrimPrefix(ext, "."), sampleRate, bitDepth)
 		if err != nil {
 			log.Printf("Erreur insertion %s: %v", path, err)
 			return nil
@@ -206,7 +216,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 	return indexed, walkErr
 }
 
-func probeFile(path, rootDir, fileName string) (artist, album, genre, title string, trackNum, durationMs int) {
+func probeFile(path, rootDir, fileName string) (artist, album, genre, title string, trackNum, durationMs int, sampleRate, bitDepth int) {
 	rel, _ := filepath.Rel(rootDir, path)
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	artist = "Artiste inconnu"
