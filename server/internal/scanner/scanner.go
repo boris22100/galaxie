@@ -238,7 +238,7 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 		}
 	}
 
-	out, err := exec.Command("ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", path).Output()
+	out, err := exec.Command("ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", path).Output()
 	if err != nil {
 		return
 	}
@@ -251,6 +251,7 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 	if d, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil {
 		durationMs = int(d * 1000)
 	}
+	sampleRate, bitDepth = parseAudioStreams(parsed.Streams)
 
 	tags := map[string]string{}
 	for k, v := range parsed.Format.Tags {
@@ -489,4 +490,29 @@ func upsertAlbum(conn *sql.DB, artistID int64, title, genre, coverHash string) (
 	var id int64
 	err = conn.QueryRow(`SELECT id FROM albums WHERE artist_id = ? AND title = ?`, artistID, title).Scan(&id)
 	return id, err
+}
+
+func parseAudioStreams(streams []ffprobeStream) (sampleRate, bitDepth int) {
+	for _, st := range streams {
+		if st.CodecType != "audio" {
+			continue
+		}
+		if sr, err := strconv.Atoi(strings.TrimSpace(st.SampleRate)); err == nil && sr > 0 {
+			sampleRate = sr
+		}
+		if st.BitsPerSample > 0 {
+			bitDepth = st.BitsPerSample
+		} else if bpr, err := strconv.Atoi(strings.TrimSpace(st.BitsPerRaw)); err == nil && bpr > 0 {
+			bitDepth = bpr
+		} else {
+			switch strings.ToLower(strings.TrimSpace(st.SampleFmt)) {
+			case "s16", "s16p", "u16", "u16p":
+				bitDepth = 16
+			case "s24", "s24p", "u24", "u24p", "s32", "s32p", "flt", "fltp":
+				bitDepth = 24
+			}
+		}
+		break
+	}
+	return sampleRate, bitDepth
 }

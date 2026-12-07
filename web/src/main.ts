@@ -449,7 +449,7 @@ function openSettingsView() {
 
         <div class="list-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
     <div class="theme-row">
-      <button class="pill ${localStorage.getItem('galaxie-crossfade') || '0' === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>
+      <button class="pill ${(localStorage.getItem('galaxie-crossfade') || '0') === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>
       <button class="pill ${localStorage.getItem('galaxie-crossfade') === '2' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="2">2s</button>
       <button class="pill ${localStorage.getItem('galaxie-crossfade') === '4' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="4">4s</button>
       <button class="pill ${localStorage.getItem('galaxie-crossfade') === '6' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="6">6s</button>
