@@ -58,20 +58,162 @@ jobs:
           npx tauri android init --ci
           npx tauri icon src-tauri/icons/app-icon.png
 
-      - name: Apply Android System Bars Insets (Status & Nav bar)
+      - name: Apply Android System Bars Insets & Native MediaSession Service
         run: |
           MAIN_ACT=$(find desktop/src-tauri/gen/android/app/src/main/java -name "MainActivity.kt" | head -n 1)
+          PKG_DIR=$(dirname "$MAIN_ACT")
           PKG=$(grep "^package " "$MAIN_ACT")
+
+          cat << KOTLIN > "$PKG_DIR/MediaPlaybackService.kt"
+          $PKG
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Intent
+          import android.media.MediaMetadata
+          import android.media.session.MediaSession
+          import android.media.session.PlaybackState
+          import android.os.Build
+          import android.os.IBinder
+
+          class MediaPlaybackService : Service() {
+            private var mediaSession: MediaSession? = null
+
+            companion object {
+              const val CHANNEL_ID = "galaxie_playback"
+              const val NOTIF_ID = 1001
+              const val ACTION_UPDATE = "fr.borismallach.galaxie.UPDATE"
+              const val ACTION_PLAY_PAUSE = "fr.borismallach.galaxie.PLAY_PAUSE"
+              const val ACTION_NEXT = "fr.borismallach.galaxie.NEXT"
+              const val ACTION_PREV = "fr.borismallach.galaxie.PREV"
+              var onMediaAction: ((String) -> Unit)? = null
+            }
+
+            override fun onCreate() {
+              super.onCreate()
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(NotificationManager::class.java)
+                val ch = NotificationChannel(CHANNEL_ID, "Lecture Galaxie", NotificationManager.IMPORTANCE_LOW)
+                ch.setShowBadge(false)
+                nm.createNotificationChannel(ch)
+              }
+              mediaSession = MediaSession(this, "GalaxieMediaSession").apply {
+                setCallback(object : MediaSession.Callback() {
+                  override fun onPlay() { onMediaAction?.invoke("play-pause") }
+                  override fun onPause() { onMediaAction?.invoke("play-pause") }
+                  override fun onSkipToNext() { onMediaAction?.invoke("next") }
+                  override fun onSkipToPrevious() { onMediaAction?.invoke("prev") }
+                })
+                isActive = true
+              }
+            }
+
+            override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+              when (intent?.action) {
+                ACTION_PLAY_PAUSE -> { onMediaAction?.invoke("play-pause"); return START_STICKY }
+                ACTION_NEXT -> { onMediaAction?.invoke("next"); return START_STICKY }
+                ACTION_PREV -> { onMediaAction?.invoke("prev"); return START_STICKY }
+              }
+              val title = intent?.getStringExtra("title") ?: "Galaxie"
+              val artist = intent?.getStringExtra("artist") ?: ""
+              val playing = intent?.getBooleanExtra("playing", true) ?: true
+              updateSessionAndNotif(title, artist, playing)
+              return START_STICKY
+            }
+
+            private fun actionIntent(action: String, reqCode: Int): PendingIntent {
+              val i = Intent(this, MediaPlaybackService::class.java).apply { this.action = action }
+              return PendingIntent.getService(this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
+
+            private fun updateSessionAndNotif(title: String, artist: String, playing: Boolean) {
+              val state = PlaybackState.Builder()
+                .setActions(
+                  PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                  PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
+                  PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                )
+                .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .build()
+              mediaSession?.setPlaybackState(state)
+              mediaSession?.setMetadata(
+                MediaMetadata.Builder()
+                  .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                  .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                  .build()
+              )
+
+              val openIntent = packageManager.getLaunchIntentForPackage(packageName)
+              val contentPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+              val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, CHANNEL_ID)
+              } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+              }
+
+              val notif = builder
+                .setContentTitle(title)
+                .setContentText(artist)
+                .setSmallIcon(applicationInfo.icon)
+                .setContentIntent(contentPi)
+                .setOngoing(playing)
+                .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Précédent", actionIntent(ACTION_PREV, 1)).build())
+                .addAction(Notification.Action.Builder(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Lecture", actionIntent(ACTION_PLAY_PAUSE, 2)).build())
+                .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Suivant", actionIntent(ACTION_NEXT, 3)).build())
+                .setStyle(Notification.MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(0, 1, 2))
+                .build()
+
+              startForeground(NOTIF_ID, notif)
+            }
+
+            override fun onDestroy() {
+              mediaSession?.release()
+              super.onDestroy()
+            }
+
+            override fun onBind(intent: Intent?): IBinder? = null
+          }
+          KOTLIN
+          sed -i 's/^          //' "$PKG_DIR/MediaPlaybackService.kt"
+
           cat << KOTLIN > "$MAIN_ACT"
           $PKG
 
+          import android.content.Intent
           import android.graphics.Color
+          import android.os.Build
           import android.os.Bundle
           import android.view.View
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebView
           import androidx.core.view.ViewCompat
           import androidx.core.view.WindowInsetsCompat
+          import java.lang.ref.WeakReference
 
           class MainActivity : TauriActivity() {
+            private var webViewRef: WeakReference<WebView>? = null
+
+            inner class GalaxieMediaBridge {
+              @JavascriptInterface
+              fun updateMedia(title: String, artist: String, playing: Boolean) {
+                val i = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
+                  action = MediaPlaybackService.ACTION_UPDATE
+                  putExtra("title", title)
+                  putExtra("artist", artist)
+                  putExtra("playing", playing)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                  startForegroundService(i)
+                } else {
+                  startService(i)
+                }
+              }
+            }
+
             override fun onCreate(savedInstanceState: Bundle?) {
               super.onCreate(savedInstanceState)
               window.decorView.setBackgroundColor(Color.parseColor("#0b1c22"))
@@ -81,6 +223,20 @@ jobs:
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
               }
+              MediaPlaybackService.onMediaAction = { act ->
+                runOnUiThread {
+                  webViewRef?.get()?.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('galaxie-android-media', { detail: '$act' }))",
+                    null
+                  )
+                }
+              }
+            }
+
+            override fun onWebViewCreate(webView: WebView) {
+              super.onWebViewCreate(webView)
+              webViewRef = WeakReference(webView)
+              webView.addJavascriptInterface(GalaxieMediaBridge(), "GalaxieAndroid")
             }
           }
           KOTLIN
@@ -103,6 +259,9 @@ jobs:
           inject = "\n    ".join(x for x in perms if x not in txt)
           if inject:
               txt = txt.replace("<application", f"    {inject}\n    <application", 1)
+          svc = '<service android:name=".MediaPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'
+          if "MediaPlaybackService" not in txt:
+              txt = txt.replace("</application>", f"        {svc}\n    </application>", 1)
               p.write_text(txt, encoding="utf-8")
           PYM
           fi

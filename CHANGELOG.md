@@ -4,6 +4,22 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.5] - 2026-12-07
+
+### Ajouté
+- **Gestion des partages dans Paramètres** : liste des liens publics actifs, copie de l'URL en un clic et révocation immédiate (`GET /api/v1/shares`, `DELETE /api/v1/shares/{token}`).
+- **Android MediaSession native** : service de premier plan (`MediaPlaybackService` / `foregroundServiceType="mediaPlayback"`) avec notification média persistante et contrôles sur l'écran de verrouillage reliés au lecteur WebView.
+- **Documentation** : refonte complète du `README.md` et liaison directe avec le `CHANGELOG.md`.
+
+---
+
+## [0.8.4] - 2026-12-07
+
+### Corrigé
+- **Icône Android** : exécution de `tauri icon` après `tauri android init` dans le workflow CI afin de générer les mipmaps Android à partir de l'icône unifiée `app-icon.png`.
+
+---
+
 ## [0.8.3] - 2026-12-07
 
 ### Ajouté

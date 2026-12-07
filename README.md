@@ -1,36 +1,42 @@
-# 🪐 Galaxie — Ton univers musical
+# 🪐 Galaxie
 
-[![Release](https://img.shields.io/github/v/release/boris22100/galaxie?style=flat-square&color=2dd4bf)](https://github.com/boris22100/galaxie/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/boris22100/galaxie/ci-release.yml?style=flat-square&label=CI%20%26%20Docker)](https://github.com/boris22100/galaxie/actions)
-[![GHCR](https://img.shields.io/badge/ghcr.io-boris22100%2Fgalaxie-0b222a?style=flat-square&logo=docker)](https://github.com/boris22100/galaxie/pkgs/container/galaxie)
+**Galaxie** est une plateforme de streaming musical auto-hébergée, légère et souveraine, combinant une interface Web/PWA 3D (Three.js), des clients Desktop natifs (Linux/Windows via Tauri v2) et une application Android.
 
-**Galaxie** est un serveur et lecteur musical auto-hébergé, léger et minimaliste, pensé pour naviguer dans sa bibliothèque audio en 3D : un **Globe** interactif d'albums qui se déploie en **Système Solaire** pour explorer les artistes, les genres, les années et les playlists.
+> 📋 Historique complet des versions : consulter le **[CHANGELOG.md](./CHANGELOG.md)**.
 
 ---
 
 ## ✨ Fonctionnalités
 
-- **Navigation 3D (Three.js)** : Globe interactif à pochettes rondes, infobulles au survol, vue Système Solaire par artiste ou playlist, et 3 thèmes intégrés (*BoWiz*, *Sombre*, *Clair*).
-- **Lecteur audiophile** : Direct Play (`FLAC`, `MP3`, `Opus`, `Ogg`, `M4A`, `WAV`, `AAC`, `ALAC`) + **transcodage FFmpeg à la volée** (Opus 256k / Mobile 128k et formats `.dsf`, `.wma`, `.ape`, `.aiff`) avec **support du seek** (`?start=`), chronomètre temps écoulé / restant, ReplayGain (piste / album + préampli) et fondu enchaîné (crossfade).
-- **Raccourcis clavier & Navigation rapide** : `Espace` (lecture/pause), `←` / `→` (±10 s), `Shift+←` / `Shift+→` (piste précédente/suivante), `M` (muet), `L` (paroles), `Q` (file d'attente), `/` (recherche), `Échap` (fermer modales/panneaux).
-- **Recherche filtrée & Édition** : recherche instantanée par artiste, album ou titre avec filtres `Tout`, `Hi-Res`, `FLAC`, `OPUS` et `MP3` ; édition du titre et de l'artiste des pistes (`✎`) et nettoyage des artistes/albums orphelins.
-- **Playlists, Statistiques & Scrobbling** : playlists manuelles (création, renommage, duplication, réordonnancement `↑`, export `.M3U8`) et playlists dynamiques, statistiques d'écoute, minuteur de veille et scrobbling serveur (ListenBrainz / Maloja).
-- **Égaliseur & Paroles** : égaliseur 5 bandes (Web Audio API) avec préréglages sauvegardés par appareil, **paroles synchronisées** (fichiers `.lrc` locaux + fallback [LRCLIB.net](https://lrclib.net)), préchargement de la piste suivante, shuffle, repeat et file d'attente.
-- **PWA, Hors-ligne & Contrôles natifs** : application web installable (Service Worker `v0.7.4` + cache audio/pochettes hors-ligne, estimation de stockage et file de synchronisation), client desktop Tauri et intégration **Media Session API**.
-- **Indexation intelligente (NAS / Local)** : scan incrémental ultra-rapide et planifié, récupération automatique des **portraits d'artistes** (Deezer) et des **pochettes manquantes** (Deezer + MusicBrainz / Cover Art Archive), édition manuelle durable des albums et pochettes (admin).
-- **Multi-utilisateurs & Sécurité** : authentification `PBKDF2-SHA256`, sessions `HttpOnly` à renouvellement glissant + **Bearer Token**, liste et révocation des sessions actives, rate-limiting sur le login, CORS par liste blanche, en-têtes CSP/sécurité, protection anti-SSRF/XSS, et isolation des favoris, playlists et historiques par utilisateur.
+- **Bibliothèque & Exploration** : scan incrémental, navigation par artistes, albums, genres, années/décennies, favoris et statistiques d'écoute.
+- **Lecture audio haute fidélité** : streaming lossless (FLAC, WAV, ALAC…) ou transcodage adaptatif à la volée avec cache LRU et support ReplayGain.
+- **Playlists** : playlists manuelles, playlists intelligentes dynamiques, import/export `.m3u8`.
+- **Partage externe (`/share/{token}`)** : génération de liens publics avec expiration optionnelle, lecteur web autonome sans compte, et gestion/révocation depuis les Paramètres.
+- **Mode hors-ligne (PWA)** : mise en cache locale d'albums et de playlists directement depuis le navigateur.
+- **Clients natifs (Tauri v2)** :
+  - **Desktop (Linux / Windows)** : réduction dans le *System Tray*, raccourcis média globaux (`Play/Pause`, `Next`, `Prev`), notifications natives en arrière-plan.
+  - **Android (APK signé)** : *MediaSession* native avec Foreground Service, contrôles sur l'écran de verrouillage et adaptation aux barres système.
+- **Sécurité** : authentification par session/token, CSP stricte, CORS par liste blanche, aucune télémétrie.
+
+---
+
+## 🏗️ Architecture
+
+| Composant | Stack |
+| :--- | :--- |
+| **Serveur / API** | Go + SQLite (`modernc.org/sqlite`, zéro CGO) |
+| **Interface Web / PWA** | TypeScript, Vite, Three.js, Service Worker |
+| **Desktop & Android** | Tauri v2 (Rust + WebView + MediaSession Kotlin) |
+| **CI/CD** | GitHub Actions (Docker multi-arch `amd64`/`arm64`, Desktop, Android APK) |
 
 ---
 
 ## 🚀 Déploiement Docker (recommandé)
 
-L'image est publiée en multi-architecture (`linux/amd64` et `linux/arm64`) sur GitHub Container Registry et tourne en utilisateur non-root (`UID 1000`).
-
-### 1. Préparer le dossier de données
+### 1. Préparer les dossiers
 
 ```bash
-mkdir -p ./data
-sudo chown -R 1000:1000 ./data
+mkdir -p /opt/galaxie/data
 ```
 
 ### 2. Exemple de `docker-compose.yml`
@@ -42,30 +48,43 @@ services:
     container_name: galaxie
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8010:8010"
-    environment:
-      - GALAXIE_PORT=8010
-      - GALAXIE_DATA_DIR=/data
-      - GALAXIE_MUSIC_DIR=/music
-      - GALAXIE_SCAN_INTERVAL=1h
-      - GALAXIE_TRUST_PROXY=1
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/data
       - /chemin/vers/ta/musique:/music:ro
+    environment:
+      - GALAXIE_DATA_DIR=/data
+      - GALAXIE_MUSIC_DIR=/music
 ```
 
 ### 3. Lancer et mettre à jour
 
 ```bash
+docker compose up -d
+# Mise à jour :
 docker compose pull && docker compose up -d && docker image prune -f
 ```
 
-Au premier lancement, ouvre `http://localhost:8010` (ou ton domaine derrière reverse proxy) pour créer le compte administrateur.
+---
+
+## 📱 Clients natifs (Desktop & Android)
+
+Les binaires précompilés (`.deb`, `.AppImage`, `.exe`/`.msi`, et APK Android signé `aarch64`) sont publiés automatiquement sur la page **[Releases](https://github.com/boris22100/galaxie/releases)** à chaque tag.
 
 ---
 
 ## 🛠️ Développement local
 
-- **Backend (Go)** : `cd server && go test ./...`
-- **Frontend (TypeScript / Vite)** : `cd web && npm ci && npx tsc --noEmit && npm run build`
-- **Documentation des changements** : voir [CHANGELOG.md](CHANGELOG.md).
+```bash
+# Backend (tests + vet)
+cd server && go vet ./... && go test ./...
+
+# Frontend (TypeScript + build + génération des icônes Web & Natives)
+cd web && npm ci && npx tsc --noEmit && npm run build
+```
+
+---
+
+## 📄 Licence
+
+Projet distribué sous licence **MIT** — voir [LICENSE](./LICENSE).

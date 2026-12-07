@@ -1426,6 +1426,15 @@ function openSettingsView() {
   renderScrobbleSettings();
   renderUserSessions();
   renderAdminUsers();
+
+  const sharesSec = document.createElement('div');
+  sharesSec.style.marginTop = '20px';
+  sharesSec.innerHTML = `
+    <div class="settings-section-title">LIENS DE PARTAGE ACTIFS</div>
+    <div id="settings-shares-list"></div>
+  `;
+  panelBody.appendChild(sharesSec);
+  loadSettingsShares();
 }
 
 async function refreshPlaylists() {
@@ -3141,3 +3150,83 @@ function notifyNativeTrack(track: Track) {
   lastNotifiedTrackId = track.id;
   invoke('notify_track', { title: track.title, artist: `${track.artist} — ${track.album}` }).catch(() => {});
 }
+
+
+// --- v0.8.5 : Gestion des liens de partage dans Paramètres ---
+async function loadSettingsShares() {
+  const box = document.getElementById('settings-shares-list');
+  if (!box) return;
+  box.innerHTML = '<div class="list-sub">Chargement des liens…</div>';
+  try {
+    const res = await fetch('/api/v1/shares');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const shares: { token: string; kind: string; target_id: number; title: string; expires_at?: string; created_at: string }[] = await res.json();
+    if (!shares.length) {
+      box.innerHTML = '<div class="list-sub">Aucun lien de partage actif.</div>';
+      return;
+    }
+    box.innerHTML = shares.map((sh) => {
+      const exp = sh.expires_at ? `Expire le ${new Date(sh.expires_at).toLocaleString('fr-FR')}` : 'Sans expiration';
+      const kindLabel = sh.kind === 'album' ? 'Album' : 'Playlist';
+      return `
+        <div class="list-row" style="justify-content:space-between;align-items:center;gap:8px;">
+          <div style="min-width:0;flex:1;">
+            <div class="list-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(sh.title)}</div>
+            <div class="list-sub">${kindLabel} · ${exp}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="pill pill-light btn-copy-share" data-token="${sh.token}">📋 Copier</button>
+            <button class="pill pill-dark btn-revoke-share" data-token="${sh.token}">🗑️ Révoquer</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    box.querySelectorAll<HTMLButtonElement>('.btn-copy-share').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const url = `${window.location.origin}/share/${btn.dataset.token}`;
+        try {
+          await navigator.clipboard.writeText(url);
+          showToast('🔗 Lien copié dans le presse-papiers');
+        } catch {
+          window.prompt('Lien de partage public :', url);
+        }
+      });
+    });
+
+    box.querySelectorAll<HTMLButtonElement>('.btn-revoke-share').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const token = btn.dataset.token;
+        if (!token) return;
+        const del = await fetch(`/api/v1/shares/${encodeURIComponent(token)}`, { method: 'DELETE' });
+        if (del.ok) {
+          showToast('🗑️ Lien de partage révoqué');
+          loadSettingsShares();
+        } else {
+          showToast('Erreur lors de la révocation');
+        }
+      });
+    });
+  } catch {
+    box.innerHTML = '<div class="list-sub">Impossible de charger les liens de partage.</div>';
+  }
+}
+
+// --- v0.8.5 : Pont Android MediaSession (Foreground Service & écran verrouillé) ---
+function syncAndroidMedia(track?: Track, playing?: boolean) {
+  const bridge = (window as any).GalaxieAndroid;
+  if (!bridge?.updateMedia) return;
+  const title = track?.title || (document.getElementById('player-title')?.textContent ?? 'Galaxie');
+  const artist = track ? `${track.artist} — ${track.album}` : (document.getElementById('player-artist')?.textContent ?? '');
+  const isPlaying = typeof playing === 'boolean' ? playing : !document.querySelector('audio')?.paused;
+  try {
+    bridge.updateMedia(title, artist, !!isPlaying);
+  } catch {}
+}
+
+window.addEventListener('galaxie-android-media', (ev: Event) => {
+  const act = (ev as CustomEvent<string>).detail;
+  if (act === 'play-pause') document.getElementById('btn-player-play')?.click();
+  else if (act === 'next') document.getElementById('btn-player-next')?.click();
+  else if (act === 'prev') document.getElementById('btn-player-prev')?.click();
+});
