@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
 const crcTable = new Uint32Array(256);
@@ -89,4 +89,6 @@ function makeIcon(size, outPath) {
 
 makeIcon(192, 'public/icon-192.png');
 makeIcon(512, 'public/icon-512.png');
-makeIcon(1024, '../desktop/src-tauri/icons/app-icon.png');
+if (existsSync('../desktop/src-tauri/icons')) {
+  makeIcon(1024, '../desktop/src-tauri/icons/app-icon.png');
+}
