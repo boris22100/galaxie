@@ -1,0 +1,39 @@
+# Changelog
+
+Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
+
+---
+
+## [0.7.4] - 2026-12-07
+
+### Ajouté
+- **Recherche filtrée** : filtres rapides `Tout`, `Hi-Res`, `FLAC`, `OPUS` et `MP3` dans la vue de recherche.
+- **Édition de piste & Nettoyage** : modale d'édition du titre et de l'artiste d'une piste (`PUT /api/v1/admin/tracks/{id}`) et bouton **Nettoyer orphelins** (`POST /api/v1/admin/cleanup-orphans`) pour supprimer les albums et artistes sans pistes.
+- **Gestion avancée des playlists** : renommage (`PUT /api/v1/playlists/{id}`), duplication (`POST /api/v1/playlists/{id}/duplicate`) et réordonnancement (`PUT /api/v1/playlists/{id}/reorder`).
+- **Lecteur & Raccourcis clavier** : affichage du temps écoulé / restant (`0:00 / -0:00`) et raccourcis clavier (`Espace`, `←`/`→`, `Shift+←`/`Shift+→`, `M`, `L`, `Q`, `/`, `Échap`).
+- **Cache & Synchronisation** : affichage de l'état de synchronisation et de l'espace utilisé dans les paramètres de stockage hors-ligne ; Service Worker mis à jour en `galaxie-v0.7.4`.
+
+### Corrigé
+- Stabilisation des titres de section (`.settings-section-title`) et de l'état des boutons dans `openSettingsView()` sans re-rendu destructif du panneau à chaque clic.
+
+---
+
+## [0.7.3] - 2026-12-07
+
+### Ajouté
+- Playlists dynamiques / intelligentes, statistiques d'écoute enrichies et intégration du scrobbling serveur (ListenBrainz / Maloja).
+- Service Worker `galaxie-v0.7.3` et tests unitaires dédiés.
+
+---
+
+## [0.7.2] - 2026-12-07
+
+### Ajouté
+- Navigation par genres et années, export de playlists au format `.M3U8`, et édition manuelle des métadonnées d'albums.
+
+---
+
+## [0.7.0 - 0.7.1] - 2026-12-06
+
+### Ajouté
+- Socle de navigation 3D (Globe & Système Solaire Three.js), lecture Direct Play + transcodage FFmpeg avec reprise (`?start=`), ReplayGain, crossfade, minuteur de veille, égaliseur 5 bandes, paroles `.lrc` / LRCLIB, mode hors-ligne PWA, multi-utilisateurs et authentification par session + Bearer Token.
