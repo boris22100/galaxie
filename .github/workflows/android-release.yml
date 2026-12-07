@@ -86,6 +86,27 @@ jobs:
           KOTLIN
           sed -i 's/^          //' "$MAIN_ACT"
 
+      - name: Enable Android Background Audio Permissions
+        run: |
+          MANIFEST="desktop/src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            python3 - << 'PYM'
+          from pathlib import Path
+          p = Path("desktop/src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
+              '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+              '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+          ]
+          inject = "\n    ".join(x for x in perms if x not in txt)
+          if inject:
+              txt = txt.replace("<application", f"    {inject}\n    <application", 1)
+              p.write_text(txt, encoding="utf-8")
+          PYM
+          fi
+
       - name: Build Android APK (aarch64)
         working-directory: desktop
         run: npx tauri android build --apk --target aarch64

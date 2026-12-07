@@ -3115,3 +3115,29 @@ async function createAndCopyShare(kind: 'album' | 'playlist', targetId: number) 
     window.prompt('Lien de partage public :', fullUrl);
   }
 }
+
+
+// --- v0.8.3 : Intégration native Tauri (Tray, raccourcis média globaux, notifications) ---
+(() => {
+  const tauri = (window as any).__TAURI__;
+  if (!tauri?.event?.listen) return;
+  tauri.event.listen('galaxie://media-action', (ev: { payload?: string }) => {
+    const act = ev.payload;
+    if (act === 'play-pause') {
+      document.getElementById('btn-player-play')?.click();
+    } else if (act === 'next') {
+      document.getElementById('btn-player-next')?.click();
+    } else if (act === 'prev') {
+      document.getElementById('btn-player-prev')?.click();
+    }
+  });
+})();
+
+let lastNotifiedTrackId = -1;
+function notifyNativeTrack(track: Track) {
+  if (!document.hidden || lastNotifiedTrackId === track.id) return;
+  const invoke = (window as any).__TAURI__?.core?.invoke;
+  if (typeof invoke !== 'function') return;
+  lastNotifiedTrackId = track.id;
+  invoke('notify_track', { title: track.title, artist: `${track.artist} — ${track.album}` }).catch(() => {});
+}

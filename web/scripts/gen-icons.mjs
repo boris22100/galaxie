@@ -89,3 +89,4 @@ function makeIcon(size, outPath) {
 
 makeIcon(192, 'public/icon-192.png');
 makeIcon(512, 'public/icon-512.png');
+makeIcon(1024, '../desktop/src-tauri/icons/app-icon.png');

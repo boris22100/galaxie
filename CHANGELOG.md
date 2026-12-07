@@ -4,6 +4,15 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.3] - 2026-12-07
+
+### Ajouté
+- **Icône unifiée Web & Natives** : génération automatique de `desktop/src-tauri/icons/app-icon.png` (1024×1024) depuis `web/scripts/gen-icons.mjs` pour aligner les icônes Linux, Windows et Android sur l'icône Web.
+- **Desktop Tauri enrichi** : System Tray avec menu de contrôle et réduction en barre système, raccourcis média globaux (`Play/Pause`, `Next`, `Prev`) et notifications natives au changement de piste en arrière-plan.
+- **Mobile Android** : ajout des permissions système (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK`, `POST_NOTIFICATIONS`) pour la lecture audio en arrière-plan.
+
+---
+
 ## [0.8.2] - 2026-12-07
 
 ### Ajouté

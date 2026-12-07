@@ -4,6 +4,8 @@
   "description": "Permissions par défaut pour Galaxie Desktop",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:event:default",
+    "notification:default"
   ]
 }
