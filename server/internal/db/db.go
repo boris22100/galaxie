@@ -119,6 +119,14 @@ func migrate(conn *sql.DB) error {
 		token    TEXT NOT NULL DEFAULT '',
 		enabled  INTEGER NOT NULL DEFAULT 0
 	);
+	CREATE TABLE IF NOT EXISTS shares (
+		token TEXT PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		kind TEXT NOT NULL,
+		target_id INTEGER NOT NULL,
+		expires_at TEXT,
+		created_at TEXT NOT NULL
+	);
 
 	CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id, disc_num, track_num);
 	CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);

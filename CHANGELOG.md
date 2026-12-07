@@ -4,6 +4,14 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.2] - 2026-12-07
+
+### Ajouté
+- **Partage externe (`/share/{token}`)** : génération de liens publics pour écouter un album ou une playlist sans compte, avec expiration optionnelle (en heures ou illimitée) et lecteur web autonome conforme à la CSP.
+- **API de partage** : endpoints protégés (`GET/POST /api/v1/shares`, `DELETE /api/v1/shares/{token}`) et endpoints publics sécurisés (`/api/v1/public/shares/{token}`).
+
+---
+
 ## [0.8.1] - 2026-12-07
 
 ### Ajouté

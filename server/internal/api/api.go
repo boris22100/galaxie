@@ -109,6 +109,14 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/admin/albums/{id}/cover", s.handleUpdateAlbumCover)
 	mux.HandleFunc("PUT /api/v1/admin/tracks/{id}", s.handleUpdateTrack)
 	mux.HandleFunc("POST /api/v1/admin/cleanup-orphans", s.handleCleanupOrphans)
+	mux.HandleFunc("GET /api/v1/shares", s.handleListShares)
+	mux.HandleFunc("POST /api/v1/shares", s.handleCreateShare)
+	mux.HandleFunc("DELETE /api/v1/shares/{token}", s.handleDeleteShare)
+	mux.HandleFunc("GET /share/player.js", s.handlePublicShareJS)
+	mux.HandleFunc("GET /share/{token}", s.handlePublicSharePage)
+	mux.HandleFunc("GET /api/v1/public/shares/{token}", s.handlePublicShareData)
+	mux.HandleFunc("GET /api/v1/public/shares/{token}/stream/{trackId}", s.handlePublicShareStream)
+	mux.HandleFunc("GET /api/v1/public/shares/{token}/cover/{hash}", s.handlePublicShareCover)
 }
 
 const trackSelectForUser = `

@@ -905,6 +905,7 @@ async function openAlbumTracks(albumId: number) {
           <button id="btn-album-next" class="pill pill-light">⤴ LIRE ENSUITE</button>
           <button id="btn-album-append" class="pill pill-light">＋ FILE</button>
           <button id="btn-offline-album" class="pill ${allCached ? 'pill-dark' : 'pill-light'}">${offlineLabel}</button>
+          <button id="btn-share-album" class="pill pill-light">🔗 PARTAGER</button>
         </div>
       </div>
     </div>`;
@@ -915,6 +916,7 @@ async function openAlbumTracks(albumId: number) {
   });
   document.getElementById('btn-album-next')?.addEventListener('click', () => enqueueTracks(tracks, 'next'));
   document.getElementById('btn-album-append')?.addEventListener('click', () => enqueueTracks(tracks, 'end'));
+  document.getElementById('btn-share-album')?.addEventListener('click', () => createAndCopyShare('album', al.id));
 
   document.getElementById('btn-offline-album')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;
@@ -1044,9 +1046,11 @@ async function openPlaylistTracks(id: number) {
     <button id="btn-rename-pl" class="pill pill-light">✎ RENOMMER</button>
     <button id="btn-dup-pl" class="pill pill-light">⧉ DUPLIQUER</button>
     <button id="btn-export-pl" class="pill pill-light">⬇ EXPORT .M3U8</button>
+    <button id="btn-share-pl" class="pill pill-light">🔗 PARTAGER</button>
     <button id="btn-del-pl" class="pill pill-light">✕ SUPPRIMER</button>
   </div>`;
   renderTrackList(tracks, header, id);
+  document.getElementById('btn-share-pl')?.addEventListener('click', () => createAndCopyShare('playlist', id));
   document.getElementById('btn-offline-pl')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;
     btn.disabled = true;
@@ -3086,3 +3090,28 @@ document.addEventListener('keydown', (e) => {
     renderPlayerMode(nextCompact);
   });
 })();
+
+
+// --- v0.8.2 : Partage externe (liens publics avec expiration) ---
+async function createAndCopyShare(kind: 'album' | 'playlist', targetId: number) {
+  const raw = window.prompt('Expiration en heures (ex: 24, 168 pour 7 jours, 0 = sans expiration) :', '168');
+  if (raw === null) return;
+  const hours = Math.max(0, parseInt(raw.trim() || '0', 10) || 0);
+  const res = await fetch('/api/v1/shares', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, target_id: targetId, expires_in_hours: hours }),
+  });
+  if (!res.ok) {
+    showToast('Impossible de créer le lien de partage');
+    return;
+  }
+  const data = await res.json();
+  const fullUrl = `${window.location.origin}${data.url}`;
+  try {
+    await navigator.clipboard.writeText(fullUrl);
+    showToast('🔗 Lien de partage copié dans le presse-papiers');
+  } catch {
+    window.prompt('Lien de partage public :', fullUrl);
+  }
+}

@@ -303,7 +303,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if p == "/api/v1/auth/status" || p == "/api/v1/auth/setup" || p == "/api/v1/auth/login" || p == "/api/v1/auth/logout" {
+		if strings.HasPrefix(p, "/api/v1/public/") || p == "/api/v1/auth/status" || p == "/api/v1/auth/setup" || p == "/api/v1/auth/login" || p == "/api/v1/auth/logout" {
 			next.ServeHTTP(w, r)
 			return
 		}
