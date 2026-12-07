@@ -949,9 +949,53 @@ async function openPlaylistTracks(id: number) {
   });
 }
 
+async function openSmartPlaylistsView() {
+  const lists: { key: string; name: string; description: string; track_count: number }[] =
+    await fetch('/api/v1/smart-playlists').then(r => r.json()).catch(() => []);
+  openPanel('Playlists intelligentes');
+  if (!lists.length) {
+    panelBody.innerHTML = '<div class="list-sub">Aucune playlist dynamique disponible.</div>';
+    return;
+  }
+  lists.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'list-row';
+    row.innerHTML = `
+      <div class="list-meta">
+        <div class="list-title">✨ ${escapeHtml(item.name)}</div>
+        <div class="list-sub">${escapeHtml(item.description)} · ${item.track_count} titre(s)</div>
+      </div>
+    `;
+    row.addEventListener('click', async () => {
+      const data = await fetch(`/api/v1/smart-playlists/${encodeURIComponent(item.key)}`).then(r => r.json());
+      openPanel(`✨ ${data.name || item.name}`);
+      renderTrackList(data.tracks || []);
+    });
+    panelBody.appendChild(row);
+  });
+}
+
+function formatListeningDuration(ms: number): string {
+  const totalMin = Math.floor((ms || 0) / 60000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`;
+}
+
 async function openStatsView() {
   const s = await fetch('/api/v1/stats').then(r => r.json());
   openPanel('Statistiques');
+  const totalTracks = Math.max(1, Number(s.tracks) || 1);
+  const formatsHtml = (s.formats || []).map((f: { format: string; count: number }) => {
+    const pct = Math.max(3, Math.round((f.count / totalTracks) * 100));
+    return `
+      <div class="format-bar-row">
+        <span class="format-bar-label">${escapeHtml(f.format)}</span>
+        <div class="format-bar-track"><div class="format-bar-fill" style="width:${pct}%"></div></div>
+        <span class="list-sub">${f.count} (${pct}%)</span>
+      </div>`;
+  }).join('');
+
   panelBody.innerHTML = `
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-val">${s.tracks}</div><div class="stat-lbl">TITRES</div></div>
@@ -959,8 +1003,48 @@ async function openStatsView() {
       <div class="stat-card"><div class="stat-val">${s.artists}</div><div class="stat-lbl">ARTISTES</div></div>
       <div class="stat-card"><div class="stat-val">${s.genres}</div><div class="stat-lbl">GENRES</div></div>
       <div class="stat-card"><div class="stat-val">${s.total_plays}</div><div class="stat-lbl">ÉCOUTES</div></div>
+      <div class="stat-card"><div class="stat-val">${formatListeningDuration(s.listening_ms)}</div><div class="stat-lbl">TEMPS D’ÉCOUTE</div></div>
+      <div class="stat-card"><div class="stat-val">${s.hires_tracks || 0}</div><div class="stat-lbl">PISTES HI-RES</div></div>
     </div>
+    ${formatsHtml ? `<div class="list-title" style="margin-top:16px">RÉPARTITION DES FORMATS</div>${formatsHtml}` : ''}
+    <div id="stats-tops"></div>
   `;
+
+  const topsBox = document.getElementById('stats-tops')!;
+  if (Array.isArray(s.top_artists) && s.top_artists.length) {
+    const h = document.createElement('div');
+    h.className = 'list-title';
+    h.style.marginTop = '16px';
+    h.textContent = 'TOP ARTISTES';
+    topsBox.appendChild(h);
+    s.top_artists.forEach((ar: { id: number; name: string; plays: number }, idx: number) => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      row.innerHTML = `<div class="list-title">${idx + 1}. ${escapeHtml(ar.name)}</div><div class="list-sub">${ar.plays} écoute(s)</div>`;
+      row.addEventListener('click', async () => {
+        const albums: Album[] = await fetch(`/api/v1/artists/${ar.id}/albums`).then(r => r.json());
+        showOrbitScene(ar.name, `${albums.length} album(s)`, albums.map(al => ({
+          title: al.title, sub: al.genre, coverHash: al.cover_hash, onClick: () => openAlbumTracks(al.id),
+        })));
+      });
+      topsBox.appendChild(row);
+    });
+  }
+
+  if (Array.isArray(s.top_albums) && s.top_albums.length) {
+    const h = document.createElement('div');
+    h.className = 'list-title';
+    h.style.marginTop = '16px';
+    h.textContent = 'TOP ALBUMS';
+    topsBox.appendChild(h);
+    s.top_albums.forEach((al: { id: number; title: string; artist: string; plays: number }, idx: number) => {
+      const row = document.createElement('div');
+      row.className = 'list-row';
+      row.innerHTML = `<div class="list-title">${idx + 1}. ${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)} · ${al.plays} écoute(s)</div>`;
+      row.addEventListener('click', () => openAlbumTracks(al.id));
+      topsBox.appendChild(row);
+    });
+  }
 }
 
 function openSettingsView() {
@@ -1033,6 +1117,7 @@ function openSettingsView() {
       <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
     </div>
     <div id="scan-result" class="list-sub"></div>
+    <div id="scrobble-settings-section"></div>
     <div id="user-sessions-section"></div>
     <div id="admin-users-section"></div>
   `;
@@ -1138,6 +1223,7 @@ function openSettingsView() {
     pollStatus();
   });
   pollStatus();
+  renderScrobbleSettings();
   renderUserSessions();
   renderAdminUsers();
 }
@@ -1420,6 +1506,7 @@ drawer.querySelectorAll('[data-nav]').forEach(btn => {
     else if (nav === 'genres') openGenresView();
     else if (nav === 'years') openYearsView();
     else if (nav === 'playlists-orbit') openPlaylistsOrbit();
+    else if (nav === 'smart-playlists') openSmartPlaylistsView();
     else if (nav === 'favorites') { openPanel('Favoris'); renderTrackList(await fetch('/api/v1/favorites').then(r => r.json())); }
     else if (nav === 'recent') { openPanel('Écoutés récemment'); renderTrackList(await fetch('/api/v1/recent').then(r => r.json())); }
     else if (nav === 'offline') {
@@ -2525,3 +2612,73 @@ if (authServerInput && isNativeApp()) {
 })();
 
 window.addEventListener('beforeunload', () => savePlaybackState(true));
+
+
+// --- v0.7.3 : Configuration Scrobbling côté serveur (ListenBrainz / Maloja) ---
+async function renderScrobbleSettings() {
+  const box = document.getElementById('scrobble-settings-section');
+  if (!box) return;
+  const cfg = await fetch('/api/v1/scrobble/settings').then(r => r.json()).catch(() => ({
+    provider: 'listenbrainz', endpoint: 'https://api.listenbrainz.org', has_token: false, enabled: false,
+  }));
+
+  box.innerHTML = `
+    <div class="list-title" style="margin-top:20px">SCROBBLING SERVEUR (LISTENBRAINZ / MALOJA)</div>
+    <div class="theme-row">
+      <button class="pill ${cfg.provider === 'listenbrainz' ? 'pill-dark' : 'pill-light'}" data-scrob-prov="listenbrainz">ListenBrainz</button>
+      <button class="pill ${cfg.provider === 'maloja' ? 'pill-dark' : 'pill-light'}" data-scrob-prov="maloja">Maloja (Auto-hébergé)</button>
+      <button class="pill ${cfg.enabled ? 'pill-dark' : 'pill-light'}" id="btn-scrob-toggle">${cfg.enabled ? '✓ Activé' : 'Désactivé'}</button>
+    </div>
+    <input id="scrob-endpoint" class="search-input" type="url" placeholder="https://api.listenbrainz.org" value="${escapeHtml(cfg.endpoint || '')}" />
+    <input id="scrob-token" class="search-input" type="password" placeholder="${cfg.has_token ? 'Token enregistré (laisser vide pour conserver)' : 'Token API ListenBrainz / Maloja'}" />
+    <div class="theme-row">
+      <button id="btn-scrob-save" class="pill pill-dark">ENREGISTRER SCROBBLING</button>
+    </div>
+  `;
+
+  let selectedProvider = cfg.provider || 'listenbrainz';
+  let enabled = !!cfg.enabled;
+  const epInput = document.getElementById('scrob-endpoint') as HTMLInputElement;
+  const tokInput = document.getElementById('scrob-token') as HTMLInputElement;
+  const toggleBtn = document.getElementById('btn-scrob-toggle')!;
+
+  box.querySelectorAll('[data-scrob-prov]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedProvider = (btn as HTMLElement).dataset.scrobProv || 'listenbrainz';
+      if (selectedProvider === 'listenbrainz' && !epInput.value.trim()) {
+        epInput.value = 'https://api.listenbrainz.org';
+      }
+      box.querySelectorAll('[data-scrob-prov]').forEach(b => {
+        const active = (b as HTMLElement).dataset.scrobProv === selectedProvider;
+        b.classList.toggle('pill-dark', active);
+        b.classList.toggle('pill-light', !active);
+      });
+    });
+  });
+
+  toggleBtn.addEventListener('click', () => {
+    enabled = !enabled;
+    toggleBtn.textContent = enabled ? '✓ Activé' : 'Désactivé';
+    toggleBtn.classList.toggle('pill-dark', enabled);
+    toggleBtn.classList.toggle('pill-light', !enabled);
+  });
+
+  document.getElementById('btn-scrob-save')?.addEventListener('click', async () => {
+    const res = await fetch('/api/v1/scrobble/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: selectedProvider,
+        endpoint: epInput.value.trim(),
+        token: tokInput.value.trim(),
+        enabled,
+      }),
+    });
+    if (res.ok) {
+      showToast('Configuration Scrobbling enregistrée');
+      renderScrobbleSettings();
+    } else {
+      showToast('Erreur sauvegarde Scrobbling');
+    }
+  });
+}

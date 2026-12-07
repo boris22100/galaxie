@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/md5"
 	"database/sql"
 	"encoding/hex"
@@ -92,6 +93,10 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/playlists/{id}/export", s.handleExportPlaylist)
 	mux.HandleFunc("POST /api/v1/playlists/import", s.handleImportPlaylist)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	mux.HandleFunc("GET /api/v1/smart-playlists", s.handleSmartPlaylists)
+	mux.HandleFunc("GET /api/v1/smart-playlists/{key}", s.handleSmartPlaylistTracks)
+	mux.HandleFunc("GET /api/v1/scrobble/settings", s.handleGetScrobbleSettings)
+	mux.HandleFunc("PUT /api/v1/scrobble/settings", s.handleSaveScrobbleSettings)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
@@ -427,6 +432,7 @@ func (s *Server) handleMarkPlayed(w http.ResponseWriter, r *http.Request) {
 			play_count = play_count + 1,
 			last_played_at = CURRENT_TIMESTAMP
 	`, uid, tid)
+	go s.scrobbleTrack(uid, tid)
 	writeJSON(w, map[string]any{"status": "ok"})
 }
 
@@ -543,14 +549,88 @@ func (s *Server) handleRemovePlaylistTrack(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
-	var tracks, albums, artists, genres, plays int
+	var tracks, albums, artists, genres, plays, hires int
+	var listeningMs int64
 	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM tracks`).Scan(&tracks)
 	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM albums`).Scan(&albums)
 	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM artists`).Scan(&artists)
 	_ = s.DB.QueryRow(`SELECT COUNT(DISTINCT genre) FROM albums WHERE genre != ''`).Scan(&genres)
 	_ = s.DB.QueryRow(`SELECT COALESCE(SUM(play_count), 0) FROM user_plays WHERE user_id = ?`, uid).Scan(&plays)
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM tracks WHERE bit_depth >= 24 OR sample_rate > 48000`).Scan(&hires)
+	_ = s.DB.QueryRow(`
+		SELECT COALESCE(SUM(up.play_count * t.duration_ms), 0)
+		FROM user_plays up JOIN tracks t ON t.id = up.track_id
+		WHERE up.user_id = ?
+	`, uid).Scan(&listeningMs)
+
+	formats := []map[string]any{}
+	if fRows, err := s.DB.Query(`SELECT LOWER(format), COUNT(*) FROM tracks GROUP BY LOWER(format) ORDER BY COUNT(*) DESC LIMIT 8`); err == nil {
+		defer fRows.Close()
+		for fRows.Next() {
+			var f string
+			var cnt int
+			if fRows.Scan(&f, &cnt) == nil {
+				formats = append(formats, map[string]any{"format": strings.ToUpper(f), "count": cnt})
+			}
+		}
+	}
+
+	topArtists := []map[string]any{}
+	if arRows, err := s.DB.Query(`
+		SELECT ar.id, ar.name, SUM(up.play_count) AS plays
+		FROM user_plays up
+		JOIN tracks t ON t.id = up.track_id
+		JOIN artists ar ON ar.id = t.artist_id
+		WHERE up.user_id = ?
+		GROUP BY ar.id
+		ORDER BY plays DESC, ar.name
+		LIMIT 5
+	`, uid); err == nil {
+		defer arRows.Close()
+		for arRows.Next() {
+			var id int64
+			var name string
+			var cnt int
+			if arRows.Scan(&id, &name, &cnt) == nil {
+				topArtists = append(topArtists, map[string]any{"id": id, "name": name, "plays": cnt})
+			}
+		}
+	}
+
+	topAlbums := []map[string]any{}
+	if alRows, err := s.DB.Query(`
+		SELECT al.id, al.title, ar.name, SUM(up.play_count) AS plays
+		FROM user_plays up
+		JOIN tracks t ON t.id = up.track_id
+		JOIN albums al ON al.id = t.album_id
+		JOIN artists ar ON ar.id = al.artist_id
+		WHERE up.user_id = ?
+		GROUP BY al.id
+		ORDER BY plays DESC, al.title
+		LIMIT 5
+	`, uid); err == nil {
+		defer alRows.Close()
+		for alRows.Next() {
+			var id int64
+			var title, artist string
+			var cnt int
+			if alRows.Scan(&id, &title, &artist, &cnt) == nil {
+				topAlbums = append(topAlbums, map[string]any{"id": id, "title": title, "artist": artist, "plays": cnt})
+			}
+		}
+	}
+
 	writeJSON(w, map[string]any{
-		"tracks": tracks, "albums": albums, "artists": artists, "genres": genres, "total_plays": plays,
+		"tracks":       tracks,
+		"albums":       albums,
+		"artists":      artists,
+		"genres":       genres,
+		"total_plays":  plays,
+		"hires_tracks": hires,
+		"listening_ms": listeningMs,
+		"formats":      formats,
+		"top_artists":  topArtists,
+		"top_albums":   topAlbums,
 	})
 }
 
@@ -1137,4 +1217,195 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
 		"total":     totalEntries,
 		"unmatched": unmatched,
 	})
+}
+
+func (s *Server) handleSmartPlaylists(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	var hiresCnt, recentCnt, unplayedCnt, topCnt int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM tracks WHERE bit_depth >= 24 OR sample_rate > 48000`).Scan(&hiresCnt)
+	_ = s.DB.QueryRow(`
+		SELECT COUNT(*) FROM tracks t
+		JOIN albums al ON al.id = t.album_id
+		WHERE al.created_at >= datetime('now', '-30 days')
+	`).Scan(&recentCnt)
+	_ = s.DB.QueryRow(`
+		SELECT COUNT(*) FROM tracks t
+		LEFT JOIN user_plays up ON up.track_id = t.id AND up.user_id = ?
+		WHERE COALESCE(up.play_count, 0) = 0
+	`, uid).Scan(&unplayedCnt)
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM user_plays WHERE user_id = ? AND play_count > 0`, uid).Scan(&topCnt)
+	if topCnt > 50 {
+		topCnt = 50
+	}
+
+	writeJSON(w, []map[string]any{
+		{"key": "hires", "name": "Hi-Res Audio (24-bit / >48 kHz)", "description": "Pistes haute résolution de ta bibliothèque", "track_count": hiresCnt},
+		{"key": "recent-added", "name": "Ajoutés récemment (30 jours)", "description": "Nouveaux albums indexés ce mois-ci", "track_count": recentCnt},
+		{"key": "unplayed", "name": "Jamais écoutés", "description": "Titres encore non découverts", "track_count": unplayedCnt},
+		{"key": "top-played", "name": "Top 50 les plus écoutés", "description": "Tes morceaux favoris en rotation", "track_count": topCnt},
+	})
+}
+
+func (s *Server) handleSmartPlaylistTracks(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	key := r.PathValue("key")
+	var query string
+	var title string
+
+	switch key {
+	case "hires":
+		title = "Hi-Res Audio (24-bit / >48 kHz)"
+		query = trackSelectForUser + ` WHERE t.bit_depth >= 24 OR t.sample_rate > 48000 ORDER BY t.sample_rate DESC, t.bit_depth DESC, ar.sort_name, al.title, t.disc_num, t.track_num LIMIT 200`
+	case "recent-added":
+		title = "Ajoutés récemment (30 jours)"
+		query = trackSelectForUser + ` WHERE al.created_at >= datetime('now', '-30 days') ORDER BY al.created_at DESC, t.disc_num, t.track_num LIMIT 200`
+	case "unplayed":
+		title = "Jamais écoutés"
+		query = trackSelectForUser + ` WHERE COALESCE(up.play_count, 0) = 0 ORDER BY RANDOM() LIMIT 100`
+	case "top-played":
+		title = "Top 50 les plus écoutés"
+		query = trackSelectForUser + ` WHERE COALESCE(up.play_count, 0) > 0 ORDER BY up.play_count DESC, up.last_played_at DESC LIMIT 50`
+	default:
+		http.NotFound(w, r)
+		return
+	}
+
+	rows, err := s.DB.Query(query, uid, uid)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	writeJSON(w, map[string]any{"key": key, "name": title, "tracks": scanTracks(rows)})
+}
+
+func (s *Server) handleGetScrobbleSettings(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	provider := "listenbrainz"
+	endpoint := "https://api.listenbrainz.org"
+	var token string
+	var enabled int
+	_ = s.DB.QueryRow(`SELECT provider, endpoint, token, enabled FROM user_scrobble_settings WHERE user_id = ?`, uid).
+		Scan(&provider, &endpoint, &token, &enabled)
+	writeJSON(w, map[string]any{
+		"provider":  provider,
+		"endpoint":  endpoint,
+		"has_token": strings.TrimSpace(token) != "",
+		"enabled":   enabled == 1,
+	})
+}
+
+func (s *Server) handleSaveScrobbleSettings(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	var body struct {
+		Provider string `json:"provider"`
+		Endpoint string `json:"endpoint"`
+		Token    string `json:"token"`
+		Enabled  bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	provider := strings.ToLower(strings.TrimSpace(body.Provider))
+	if provider != "maloja" {
+		provider = "listenbrainz"
+	}
+	endpoint := strings.TrimRight(strings.TrimSpace(body.Endpoint), "/")
+	if endpoint == "" {
+		endpoint = "https://api.listenbrainz.org"
+	}
+	token := strings.TrimSpace(body.Token)
+	if token == "" {
+		_ = s.DB.QueryRow(`SELECT token FROM user_scrobble_settings WHERE user_id = ?`, uid).Scan(&token)
+	}
+	en := 0
+	if body.Enabled {
+		en = 1
+	}
+	_, err := s.DB.Exec(`
+		INSERT INTO user_scrobble_settings (user_id, provider, endpoint, token, enabled)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			provider = excluded.provider,
+			endpoint = excluded.endpoint,
+			token = excluded.token,
+			enabled = excluded.enabled
+	`, uid, provider, endpoint, token, en)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"status":    "ok",
+		"provider":  provider,
+		"endpoint":  endpoint,
+		"has_token": token != "",
+		"enabled":   en == 1,
+	})
+}
+
+func (s *Server) scrobbleTrack(uid, tid int64) {
+	var provider, endpoint, token string
+	var enabled int
+	if err := s.DB.QueryRow(`SELECT provider, endpoint, token, enabled FROM user_scrobble_settings WHERE user_id = ?`, uid).
+		Scan(&provider, &endpoint, &token, &enabled); err != nil || enabled != 1 || strings.TrimSpace(token) == "" {
+		return
+	}
+	var title, artist, album string
+	var durationMs int
+	if err := s.DB.QueryRow(`
+		SELECT t.title, ar.name, al.title, t.duration_ms
+		FROM tracks t
+		JOIN albums al ON al.id = t.album_id
+		JOIN artists ar ON ar.id = t.artist_id
+		WHERE t.id = ?
+	`, tid).Scan(&title, &artist, &album, &durationMs); err != nil {
+		return
+	}
+
+	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if base == "" {
+		base = "https://api.listenbrainz.org"
+	}
+	targetURL := base + "/1/submit-listens"
+	if provider == "maloja" && !strings.Contains(base, "/apis/listenbrainz") {
+		targetURL = base + "/apis/listenbrainz/1/submit-listens"
+	}
+
+	payload := map[string]any{
+		"listen_type": "single",
+		"payload": []map[string]any{
+			{
+				"listened_at": time.Now().Unix(),
+				"track_metadata": map[string]any{
+					"artist_name":  artist,
+					"track_name":   title,
+					"release_name": album,
+					"additional_info": map[string]any{
+						"media_player": "Galaxie",
+						"duration_ms":  durationMs,
+					},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+
+	req, err := http.NewRequest("POST", targetURL, bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Token "+strings.TrimSpace(token))
+	req.Header.Set("User-Agent", version.UserAgent())
+
+	client := &http.Client{Timeout: 6 * time.Second}
+	resp, err := client.Do(req)
+	if err == nil && resp != nil {
+		resp.Body.Close()
+	}
 }

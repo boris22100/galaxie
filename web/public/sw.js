@@ -1,4 +1,4 @@
-const CACHE_NAME = 'galaxie-v0.7.2';
+const CACHE_NAME = 'galaxie-v0.7.3';
 const COVER_CACHE = 'galaxie-covers-v1';
 const OFFLINE_AUDIO_CACHE = 'galaxie-offline-audio-v1';
 const OFFLINE_API_CACHE = 'galaxie-offline-api-v1';
@@ -106,7 +106,8 @@ self.addEventListener('fetch', (event) => {
       url.pathname === '/api/v1/recent' ||
       url.pathname.startsWith('/api/v1/years') ||
       url.pathname.startsWith('/api/v1/genres') ||
-      url.pathname.startsWith('/api/v1/artists');
+      url.pathname.startsWith('/api/v1/artists') ||
+      url.pathname.startsWith('/api/v1/smart-playlists');
     if (!cacheableApi) return;
 
     event.respondWith(

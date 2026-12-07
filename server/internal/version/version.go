@@ -1,6 +1,6 @@
 package version
 
-var Version = "0.7.2"
+var Version = "0.7.3"
 
 func UserAgent() string {
 	return "Galaxie/" + Version + " (https://github.com/boris22100/galaxie)"

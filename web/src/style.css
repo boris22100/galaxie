@@ -498,3 +498,30 @@ html, body {
   border: 1px solid rgba(245, 158, 11, 0.5);
   white-space: nowrap;
 }
+
+
+/* --- v0.7.3 : Stats enrichies & Scrobbling --- */
+.format-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  font-size: 0.8rem;
+}
+.format-bar-label {
+  width: 56px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.format-bar-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.format-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}

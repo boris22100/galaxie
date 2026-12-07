@@ -98,3 +98,81 @@ func TestAPIv072TracksGenresYearsM3U8AndAlbumEdit(t *testing.T) {
 		t.Fatalf("réponse import inattendue: %+v", impResp)
 	}
 }
+
+func TestAPIv073SmartPlaylistsStatsAndScrobble(t *testing.T) {
+	conn, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer conn.Close()
+
+	_, _ = conn.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`)
+	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('Pearl Jam', 'pearl jam')`)
+	arID, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre) VALUES (?, 'Dark Matter', 2024, 'Rock')`, arID)
+	alID, _ := res.LastInsertId()
+	res, _ = conn.Exec(`
+		INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth)
+		VALUES (?, ?, 'Scared of Fear', 1, 1, 265000, '/music/Pearl Jam/Dark Matter/01.flac', 1000, 1000, 'flac', 96000, 24)
+	`, alID, arID)
+	trID, _ := res.LastInsertId()
+
+	srv := &Server{DB: conn, MusicDir: "/music"}
+	mux := http.NewServeMux()
+	srv.RegisterRoutes(mux)
+
+	// 1. Smart Playlists (hires + unplayed)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/smart-playlists/hires", nil))
+	if rr.Code != 200 {
+		t.Fatalf("GET /smart-playlists/hires status %d", rr.Code)
+	}
+	var sp struct {
+		Tracks []TrackDTO `json:"tracks"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &sp)
+	if len(sp.Tracks) != 1 || sp.Tracks[0].Title != "Scared of Fear" {
+		t.Fatalf("attendu 1 piste Hi-Res, obtenu %+v", sp.Tracks)
+	}
+
+	// 2. Scrobble vers un serveur ListenBrainz simulé
+	scrobbleReceived := false
+	mockLB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/1/submit-listens" && r.Header.Get("Authorization") == "Token secret-token" {
+			scrobbleReceived = true
+		}
+		w.WriteHeader(200)
+	}))
+	defer mockLB.Close()
+
+	cfgPayload, _ := json.Marshal(map[string]any{
+		"provider": "listenbrainz",
+		"endpoint": mockLB.URL,
+		"token":    "secret-token",
+		"enabled":  true,
+	})
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/scrobble/settings", bytes.NewReader(cfgPayload)))
+	if rr.Code != 200 {
+		t.Fatalf("PUT /scrobble/settings status %d: %s", rr.Code, rr.Body.String())
+	}
+
+	srv.scrobbleTrack(1, trID)
+	if !scrobbleReceived {
+		t.Fatalf("le scrobble ListenBrainz n'a pas été reçu par le serveur simulé")
+	}
+
+	// 3. Stats enrichies après une écoute
+	_, _ = conn.Exec(`INSERT INTO user_plays (user_id, track_id, play_count) VALUES (1, ?, 3)`, trID)
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/stats", nil))
+	var stats struct {
+		HiresTracks int   `json:"hires_tracks"`
+		ListeningMs int64 `json:"listening_ms"`
+		TopArtists  []any `json:"top_artists"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &stats)
+	if stats.HiresTracks != 1 || stats.ListeningMs != 795000 || len(stats.TopArtists) != 1 {
+		t.Fatalf("stats enrichies inattendues: %+v", stats)
+	}
+}

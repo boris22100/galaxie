@@ -112,6 +112,14 @@ func migrate(conn *sql.DB) error {
 		PRIMARY KEY (user_id, track_id)
 	);
 
+	CREATE TABLE IF NOT EXISTS user_scrobble_settings (
+		user_id  INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		provider TEXT NOT NULL DEFAULT 'listenbrainz',
+		endpoint TEXT NOT NULL DEFAULT 'https://api.listenbrainz.org',
+		token    TEXT NOT NULL DEFAULT '',
+		enabled  INTEGER NOT NULL DEFAULT 0
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id, disc_num, track_num);
 	CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
 	`
