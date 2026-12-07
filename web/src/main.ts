@@ -1117,30 +1117,34 @@ function openSettingsView() {
   const curTheme = localStorage.getItem('galaxie-theme') || document.documentElement.getAttribute('data-theme') || 'bowiz';
   const curQ = localStorage.getItem('galaxie-quality') || 'original';
   panelBody.innerHTML = `
+        
     <div class="list-title">THÈME VISUEL</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${curTheme === 'bowiz' ? 'pill-dark' : 'pill-light'}" data-set-theme="bowiz">❖ BoWiz</button>
       <button class="pill ${curTheme === 'dark' ? 'pill-dark' : 'pill-light'}" data-set-theme="dark">☾ Sombre</button>
       <button class="pill ${curTheme === 'light' ? 'pill-dark' : 'pill-light'}" data-set-theme="light">☀ Clair</button>
     </div>
 
+        
     <div class="list-title">QUALITÉ AUDIO (STREAMING)</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${curQ === 'original' ? 'pill-dark' : 'pill-light'}" data-set-quality="original">Original (Direct Play)</button>
       <button class="pill ${curQ === '256' ? 'pill-dark' : 'pill-light'}" data-set-quality="256">Opus 256k</button>
       <button class="pill ${curQ === '128' ? 'pill-dark' : 'pill-light'}" data-set-quality="128">Mobile 128k</button>
     </div>
 
-        <div class="list-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
-    <div class="theme-row">
+            
+    <div class="list-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
+<div class="theme-row">
       <button class="pill ${(localStorage.getItem('galaxie-crossfade') || '0') === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>
       <button class="pill ${localStorage.getItem('galaxie-crossfade') === '2' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="2">2s</button>
       <button class="pill ${localStorage.getItem('galaxie-crossfade') === '4' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="4">4s</button>
       <button class="pill ${localStorage.getItem('galaxie-crossfade') === '6' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="6">6s</button>
     </div>
 
+        
     <div class="list-title">NORMALISATION AUDIO (REPLAYGAIN)</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${rgMode === 'off' ? 'pill-dark' : 'pill-light'}" data-set-rg="off">Désactivé</button>
       <button class="pill ${rgMode === 'track' ? 'pill-dark' : 'pill-light'}" data-set-rg="track">Piste</button>
       <button class="pill ${rgMode === 'album' ? 'pill-dark' : 'pill-light'}" data-set-rg="album">Album</button>
@@ -1151,8 +1155,9 @@ function openSettingsView() {
       ${[-6, -3, 0, 3, 6].map(v => `<button class="pill ${rgPreampDb === v ? 'pill-dark' : 'pill-light'}" data-set-rg-preamp="${v}">${v > 0 ? '+' + v : v} dB</button>`).join('')}
     </div>` : ''}
 
+        
     <div class="list-title">MINUTEUR DE VEILLE (SLEEP TIMER)</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${sleepMode === 'off' ? 'pill-dark' : 'pill-light'}" data-set-sleep="off">Désactivé</button>
       <button class="pill ${sleepMode === 'end-of-track' ? 'pill-dark' : 'pill-light'}" data-set-sleep="end-of-track">Fin du titre</button>
       <button class="pill pill-light" data-set-sleep="15">15 min</button>
@@ -1161,23 +1166,26 @@ function openSettingsView() {
       <button class="pill pill-light" data-set-sleep="60">60 min</button>
     </div>
 
+        
     <div class="list-title">QUALITÉ HORS-LIGNE (TÉLÉCHARGEMENT)</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button class="pill ${getOfflineQuality() === 'original' ? 'pill-dark' : 'pill-light'}" data-set-off-q="original">Original (Lossless)</button>
       <button class="pill ${getOfflineQuality() === '256' ? 'pill-dark' : 'pill-light'}" data-set-off-q="256">Opus 256k</button>
       <button class="pill ${getOfflineQuality() === '128' ? 'pill-dark' : 'pill-light'}" data-set-off-q="128">Opus 128k (Compact)</button>
     </div>
 
+        
     <div class="list-title">STOCKAGE HORS-LIGNE</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button id="btn-view-offline" class="pill pill-light">⬇ TITRES EN CACHE (${Object.keys(getOfflineTracksMap()).length})</button>
       <button id="btn-clear-offline" class="pill pill-light">✕ VIDER LE CACHE AUDIO</button>
       ${getSyncQueue().length ? `<button id="btn-flush-sync" class="pill pill-dark">↻ SYNCHRONISER (${getSyncQueue().length})</button>` : ''}
     </div>
     <div id="offline-storage-info" class="list-sub"></div>
 
+        
     <div class="list-title">BIBLIOTHÈQUE</div>
-    <div class="theme-row">
+<div class="theme-row">
       <button id="btn-scan-inc" class="pill pill-dark">⚡ SCAN RAPIDE (INCRÉMENTAL)</button>
       <button id="btn-scan-full" class="pill pill-light">↻ SCAN COMPLET</button>
       <button id="btn-cleanup-orphans" class="pill pill-light">🧹 NETTOYER ORPHELINS</button>
