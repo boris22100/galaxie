@@ -189,15 +189,21 @@ func (s *Service) userCount() int {
 	return n
 }
 
-func (s *Service) createSession(userID int64) (string, time.Time, error) {
+func (s *Service) createSession(userID int64, userAgent ...string) (string, time.Time, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", time.Time{}, err
 	}
 	token := hex.EncodeToString(raw)
 	expires := time.Now().UTC().Add(sessionTTL)
-	_, err := s.DB.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
-		hashToken(token), userID, expires.Format(time.RFC3339))
+	ua := ""
+	if len(userAgent) > 0 {
+		ua = userAgent[0]
+	}
+	_, err := s.DB.Exec(
+		`INSERT INTO sessions (token_hash, user_id, expires_at, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?)`,
+		hashToken(token), userID, expires.Format(time.RFC3339), ua, time.Now().UTC().Format(time.RFC3339),
+	)
 	return token, expires, err
 }
 
@@ -224,6 +230,7 @@ func (s *Service) validateRequest(r *http.Request) (*User, bool) {
 		return nil, false
 	}
 	// Renouvellement glissant si la session expire dans moins de 15 jours
+	_, _ = s.DB.Exec(`UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`, now.Format(time.RFC3339), tokHash)
 	if exp.Sub(now) < renewWindow {
 		newExp := now.Add(sessionTTL).Format(time.RFC3339)
 		_, _ = s.DB.Exec(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`, newExp, tokHash)
@@ -264,6 +271,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/sessions", s.handleListSessions)
 	mux.HandleFunc("DELETE /api/v1/auth/sessions/{hash}", s.handleRevokeSession)
+	mux.HandleFunc("DELETE /api/v1/auth/sessions", s.handleRevokeOtherSessions)
 	mux.HandleFunc("GET /api/v1/auth/users", s.handleListUsers)
 	mux.HandleFunc("POST /api/v1/auth/users", s.handleCreateUser)
 	mux.HandleFunc("DELETE /api/v1/auth/users/{id}", s.handleDeleteUser)
@@ -492,7 +500,7 @@ func (s *Service) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	curHash := hashToken(extractToken(r))
 	rows, err := s.DB.Query(`
-		SELECT token_hash, created_at, expires_at
+		SELECT token_hash, created_at, expires_at, COALESCE(user_agent, ''), COALESCE(last_seen_at, '')
 		FROM sessions
 		WHERE user_id = ?
 		ORDER BY created_at DESC
@@ -505,13 +513,13 @@ func (s *Service) handleListSessions(w http.ResponseWriter, r *http.Request) {
 
 	res := []map[string]any{}
 	for rows.Next() {
-		var h, createdAt, expiresAt string
-		if rows.Scan(&h, &createdAt, &expiresAt) == nil {
+		var h, createdAt, expiresAt, ua, lastSeen string
+		if rows.Scan(&h, &createdAt, &expiresAt, &ua, &lastSeen) == nil {
 			res = append(res, map[string]any{
 				"id":         h,
 				"created_at": createdAt,
-				"expires_at": expiresAt,
-				"current":    h == curHash,
+				"expires_at": expiresAt, "user_agent": ua, "last_seen_at": lastSeen,
+				"current": h == curHash,
 			})
 		}
 	}
@@ -528,6 +536,21 @@ func (s *Service) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.DB.Exec(`DELETE FROM sessions WHERE token_hash = ? AND user_id = ?`, h, u.ID); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
+	}
+	writeJSON(w, map[string]any{"status": "ok"})
+}
+
+func (s *Service) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.validateRequest(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	curHash := hashToken(extractToken(r))
+	if curHash != "" {
+		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`, u.ID, curHash)
+	} else {
+		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE user_id = ?`, u.ID)
 	}
 	writeJSON(w, map[string]any{"status": "ok"})
 }

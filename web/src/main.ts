@@ -430,13 +430,14 @@ async function openStatsView() {
 
 function openSettingsView() {
   openPanel('Paramètres');
+  const curTheme = localStorage.getItem('galaxie-theme') || document.documentElement.getAttribute('data-theme') || 'bowiz';
   const curQ = localStorage.getItem('galaxie-quality') || 'original';
   panelBody.innerHTML = `
     <div class="list-title">THÈME VISUEL</div>
     <div class="theme-row">
-      <button class="pill pill-dark" data-set-theme="bowiz">❖ BoWiz</button>
-      <button class="pill pill-light" data-set-theme="dark">☾ Sombre</button>
-      <button class="pill pill-light" data-set-theme="light">☀ Clair</button>
+      <button class="pill ${curTheme === 'bowiz' ? 'pill-dark' : 'pill-light'}" data-set-theme="bowiz">❖ BoWiz</button>
+      <button class="pill ${curTheme === 'dark' ? 'pill-dark' : 'pill-light'}" data-set-theme="dark">☾ Sombre</button>
+      <button class="pill ${curTheme === 'light' ? 'pill-dark' : 'pill-light'}" data-set-theme="light">☀ Clair</button>
     </div>
 
     <div class="list-title">QUALITÉ AUDIO (STREAMING)</div>
@@ -1431,24 +1432,77 @@ audio.addEventListener('timeupdate', () => {
 });
 
 // --- v0.3.6 : Gestion des sessions actives ---
+function describeUserAgent(ua?: string): string {
+  if (!ua) return 'Appareil inconnu';
+  const s = ua.toLowerCase();
+  const isTauri = s.includes('tauri') || s.includes('wry');
+  let os = 'Appareil';
+  if (s.includes('android')) os = 'Android';
+  else if (s.includes('iphone') || s.includes('ipad') || s.includes('ios')) os = 'iOS';
+  else if (s.includes('windows')) os = 'Windows';
+  else if (s.includes('mac os') || s.includes('macintosh')) os = 'macOS';
+  else if (s.includes('linux')) os = 'Linux';
+
+  let client = 'Navigateur';
+  if (isTauri) client = 'App Galaxie (Tauri)';
+  else if (s.includes('edg/')) client = 'Edge';
+  else if (s.includes('firefox/')) client = 'Firefox';
+  else if (s.includes('chrome/') && !s.includes('chromium')) client = 'Chrome';
+  else if (s.includes('safari/') && !s.includes('chrome')) client = 'Safari';
+
+  return `${os} · ${client}`;
+}
+
+function formatLastSeen(lastSeen?: string, isCurrent?: boolean): string {
+  if (isCurrent) return 'En cours d’utilisation (cette session)';
+  if (!lastSeen) return 'Activité récente non horodatée';
+  const dt = new Date(lastSeen);
+  if (Number.isNaN(dt.getTime())) return lastSeen;
+  const diffMin = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
+  if (diffMin < 2) return 'Actif à l’instant';
+  if (diffMin < 60) return `Actif il y a ${diffMin} min`;
+  const diffH = Math.round(diffMin / 60);
+  if (diffH < 24) return `Actif il y a ${diffH} h`;
+  return `Dernière activité : ${dt.toLocaleDateString('fr-FR')} ${dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
 async function renderUserSessions() {
   const box = document.getElementById('user-sessions-section');
   if (!box || !currentUser) return;
-  const sessions: { id: string; created_at: string; expires_at: string; current: boolean }[] =
+  const sessions: { id: string; created_at: string; expires_at: string; user_agent?: string; last_seen_at?: string; current: boolean }[] =
     await fetch('/api/v1/auth/sessions').then(r => r.json()).catch(() => []);
 
+  const hasOtherSessions = sessions.some(s => !s.current);
   box.innerHTML = `
-    <div class="list-title" style="margin-top:20px">SESSIONS ACTIVES (${sessions.length})</div>
+    <div class="list-title row-between" style="margin-top:20px">
+      <span>SESSIONS ACTIVES (${sessions.length})</span>
+      ${hasOtherSessions ? '<button id="btn-revoke-others" class="pill pill-light" style="font-size:0.75rem;padding:4px 10px">Déconnecter les autres</button>' : ''}
+    </div>
     <div id="sessions-list" style="display:flex;flex-direction:column;gap:6px"></div>
   `;
+
+  document.getElementById('btn-revoke-others')?.addEventListener('click', async () => {
+    await fetch('/api/v1/auth/sessions', { method: 'DELETE' });
+    renderUserSessions();
+  });
+
   const list = document.getElementById('sessions-list')!;
   sessions.forEach(sess => {
     const row = document.createElement('div');
     row.className = 'list-row';
     const created = sess.created_at ? new Date(sess.created_at).toLocaleDateString('fr-FR') : '';
-    const badge = sess.current ? ' <span class="list-sub">(Actuelle)</span>' : '';
+    const deviceLabel = describeUserAgent(sess.user_agent);
+    const activityLabel = formatLastSeen(sess.last_seen_at, sess.current);
+    const badge = sess.current ? ' <span class="hires-badge">ACTUELLE</span>' : '';
     const btn = sess.current ? '' : `<button class="icon-btn" data-rev="${sess.id}" title="Révoquer">✕</button>`;
-    row.innerHTML = `<div class="list-title">Session ${sess.id.slice(0, 8)}${badge}<div class="list-sub">Créée le ${created}</div></div>${btn}`;
+    const rawUa = sess.user_agent ? ` · <span title="${escapeHtml(sess.user_agent)}">${escapeHtml(sess.user_agent.slice(0, 48))}${sess.user_agent.length > 48 ? '…' : ''}</span>` : '';
+    row.innerHTML = `
+      <div class="list-title">
+        ${escapeHtml(deviceLabel)}${badge}
+        <div class="list-sub">${escapeHtml(activityLabel)} · Créée le ${escapeHtml(created)}${rawUa}</div>
+      </div>
+      ${btn}
+    `;
     row.querySelector('[data-rev]')?.addEventListener('click', async () => {
       await fetch(`/api/v1/auth/sessions/${sess.id}`, { method: 'DELETE' });
       renderUserSessions();
@@ -1456,6 +1510,7 @@ async function renderUserSessions() {
     list.appendChild(row);
   });
 }
+
 
 // --- v0.3.8 : Seek avec offset sur piste transcodée ---
 const TRANSCODED_EXTS = new Set(['dsf', 'wma', 'ape', 'aiff']);
