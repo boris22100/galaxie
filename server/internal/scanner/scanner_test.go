@@ -23,6 +23,25 @@ func TestParseAudioStreams(t *testing.T) {
 	}
 }
 
+func TestParseDiscAndReplayGain(t *testing.T) {
+	if d := parseDiscNumber("2/3"); d != 2 {
+		t.Fatalf("attendu disc 2, obtenu %d", d)
+	}
+	if d := parseDiscNumber(""); d != 1 {
+		t.Fatalf("attendu disc 1 par défaut, obtenu %d", d)
+	}
+
+	rg := parseReplayGain(map[string]string{"replaygain_track_gain": "-6.45 dB"})
+	if rg < -6.46 || rg > -6.44 {
+		t.Fatalf("attendu -6.45 dB, obtenu %f", rg)
+	}
+
+	r128 := parseReplayGain(map[string]string{"r128_track_gain": "-512"})
+	if r128 < -2.01 || r128 > -1.99 {
+		t.Fatalf("attendu -2.0 dB pour R128 -512, obtenu %f", r128)
+	}
+}
+
 func TestNormalizeAndMergeDuplicateAlbums(t *testing.T) {
 	if normalizeMetaKey("L’École du micro d’argent") != normalizeMetaKey("L'école du micro d'argent") {
 		t.Fatalf("les variantes d'apostrophe/casse devraient produire la même clé")

@@ -39,19 +39,21 @@ type AlbumDTO struct {
 }
 
 type TrackDTO struct {
-	ID         int64  `json:"id"`
-	AlbumID    int64  `json:"album_id"`
-	Title      string `json:"title"`
-	Artist     string `json:"artist"`
-	Album      string `json:"album"`
-	CoverHash  string `json:"cover_hash"`
-	TrackNum   int    `json:"track_num"`
-	DurationMs int    `json:"duration_ms"`
-	Format     string `json:"format"`
-	SampleRate int    `json:"sample_rate,omitempty"`
-	BitDepth   int    `json:"bit_depth,omitempty"`
-	IsFavorite bool   `json:"is_favorite"`
-	PlayCount  int    `json:"play_count"`
+	ID           int64   `json:"id"`
+	AlbumID      int64   `json:"album_id"`
+	Title        string  `json:"title"`
+	Artist       string  `json:"artist"`
+	Album        string  `json:"album"`
+	CoverHash    string  `json:"cover_hash"`
+	TrackNum     int     `json:"track_num"`
+	DiscNum      int     `json:"disc_num"`
+	DurationMs   int     `json:"duration_ms"`
+	Format       string  `json:"format"`
+	SampleRate   int     `json:"sample_rate,omitempty"`
+	BitDepth     int     `json:"bit_depth,omitempty"`
+	ReplayGainDb float64 `json:"replaygain_db,omitempty"`
+	IsFavorite   bool    `json:"is_favorite"`
+	PlayCount    int     `json:"play_count"`
 }
 
 func currentUserID(r *http.Request) int64 {
@@ -154,7 +156,7 @@ func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAllTracks(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
-	rows, err := s.DB.Query(trackSelectForUser+` ORDER BY ar.sort_name, al.title, t.track_num`, uid, uid)
+	rows, err := s.DB.Query(trackSelectForUser+` ORDER BY ar.sort_name, al.title, t.disc_num, t.track_num`, uid, uid)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -548,7 +550,7 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 	for rows.Next() {
 		var t TrackDTO
 		var fav int
-		if rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &fav, &t.PlayCount) == nil {
+		if rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DiscNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &t.ReplayGainDb, &fav, &t.PlayCount) == nil {
 			t.IsFavorite = fav == 1
 			res = append(res, t)
 		}

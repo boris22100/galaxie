@@ -400,3 +400,37 @@ html, body {
   opacity: 0.85;
   font-size: 0.85em;
 }
+
+
+/* --- v0.7.0 : Séparateurs multi-disques & mode hors-ligne --- */
+.disc-divider {
+  margin: 14px 0 6px;
+  padding: 6px 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.offline-dot {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  vertical-align: middle;
+}
+.lyric-line {
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 6px;
+  transition: color 0.18s ease, transform 0.18s ease, background 0.18s ease;
+}
+.lyric-line:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
