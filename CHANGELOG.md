@@ -4,6 +4,15 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.0] - 2026-12-07
+
+### Ajouté
+- **Cache disque du transcodage** : mise en cache atomique des flux Opus transcodés dans `/data/cache/transcode` (auto-invalidés sur modification du fichier source, purge LRU via `GALAXIE_TRANSCODE_CACHE_MB`, seek rapide `-c copy` sans ré-encodage).
+- **Scan asynchrone en SSE** : nouvel endpoint `GET /api/v1/admin/scan/events` (`text/event-stream`) remplaçant le polling 1 s côté client.
+- **Drag & drop des playlists** : réordonnancement natif par glisser-déposer des pistes dans les playlists.
+
+---
+
 ## [0.7.5] - 2026-12-07
 
 ### Ajouté

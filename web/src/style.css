@@ -635,3 +635,17 @@ html, body {
     padding: 6px;
   }
 }
+
+
+/* --- v0.8.0 : Drag & drop playlists --- */
+.draggable-track {
+  cursor: grab;
+}
+.draggable-track.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.draggable-track.drag-over {
+  border-color: var(--accent, #2dd4bf);
+  box-shadow: 0 -2px 0 0 var(--accent, #2dd4bf);
+}

@@ -104,6 +104,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
 	mux.HandleFunc("GET /api/v1/admin/scan/status", s.handleScanStatus)
+	mux.HandleFunc("GET /api/v1/admin/scan/events", s.handleScanEvents)
 	mux.HandleFunc("PUT /api/v1/admin/albums/{id}", s.handleUpdateAlbum)
 	mux.HandleFunc("POST /api/v1/admin/albums/{id}/cover", s.handleUpdateAlbumCover)
 	mux.HandleFunc("PUT /api/v1/admin/tracks/{id}", s.handleUpdateTrack)
@@ -712,11 +713,45 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	args := []string{"-v", "quiet"}
+	startSec := 0.0
 	if startRaw := r.URL.Query().Get("start"); startRaw != "" {
 		if sec, err := strconv.ParseFloat(startRaw, 64); err == nil && sec > 0 {
-			args = append(args, "-ss", fmt.Sprintf("%.2f", sec))
+			startSec = sec
 		}
+	}
+
+	var cachePath string
+	maxCacheBytes := transcodeCacheMaxBytes()
+	if maxCacheBytes > 0 && s.DataDir != "" {
+		if info, err := os.Stat(filePath); err == nil {
+			cachePath = transcodeCachePath(s.DataDir, id, bitrate, info.ModTime().Unix())
+			if _, err := os.Stat(cachePath); err == nil {
+				touchCacheFile(cachePath)
+				if startSec == 0 {
+					w.Header().Set("Content-Type", "audio/ogg")
+					w.Header().Set("X-Galaxie-Cache", "HIT")
+					http.ServeFile(w, r, cachePath)
+					return
+				}
+				// Seek rapide sans ré-encodage depuis le fichier déjà en cache
+				args := []string{"-v", "quiet", "-ss", fmt.Sprintf("%.2f", startSec), "-i", cachePath, "-c", "copy", "-f", "ogg", "pipe:1"}
+				cmd := exec.CommandContext(r.Context(), "ffmpeg", args...)
+				stdout, err := cmd.StdoutPipe()
+				if err == nil && cmd.Start() == nil {
+					w.Header().Set("Content-Type", "audio/ogg")
+					w.Header().Set("Cache-Control", "no-store")
+					w.Header().Set("X-Galaxie-Cache", "HIT-SEEK")
+					_, _ = io.Copy(w, stdout)
+					_ = cmd.Wait()
+					return
+				}
+			}
+		}
+	}
+
+	args := []string{"-v", "quiet"}
+	if startSec > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", startSec))
 	}
 	args = append(args, "-i", filePath, "-vn", "-c:a", "libopus", "-b:a", bitrate, "-f", "ogg", "pipe:1")
 	cmd := exec.CommandContext(r.Context(), "ffmpeg", args...)
@@ -732,8 +767,38 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "audio/ogg")
 	w.Header().Set("Cache-Control", "no-store")
-	io.Copy(w, stdout)
-	cmd.Wait()
+	w.Header().Set("X-Galaxie-Cache", "MISS")
+
+	var tmpFile *os.File
+	var tmpPath string
+	if startSec == 0 && cachePath != "" {
+		if os.MkdirAll(transcodeCacheDir(s.DataDir), 0o755) == nil {
+			if f, err := os.CreateTemp(transcodeCacheDir(s.DataDir), "tc-*.tmp"); err == nil {
+				tmpFile = f
+				tmpPath = f.Name()
+			}
+		}
+	}
+
+	var dst io.Writer = w
+	if tmpFile != nil {
+		dst = io.MultiWriter(w, tmpFile)
+	}
+	_, copyErr := io.Copy(dst, stdout)
+	waitErr := cmd.Wait()
+
+	if tmpFile != nil {
+		_ = tmpFile.Close()
+		if copyErr == nil && waitErr == nil && r.Context().Err() == nil {
+			if os.Rename(tmpPath, cachePath) == nil {
+				go pruneTranscodeCache(s.DataDir, maxCacheBytes)
+			} else {
+				_ = os.Remove(tmpPath)
+			}
+		} else {
+			_ = os.Remove(tmpPath)
+		}
+	}
 }
 
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
@@ -748,6 +813,46 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, scanner.GetStatus())
+}
+
+func (s *Server) handleScanEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	lastPayload := ""
+	sendStatus := func() bool {
+		b, err := json.Marshal(scanner.GetStatus())
+		if err != nil {
+			return false
+		}
+		payload := string(b)
+		if payload != lastPayload {
+			lastPayload = payload
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+			flusher.Flush()
+		}
+		return true
+	}
+
+	sendStatus()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			sendStatus()
+		}
+	}
 }
 
 func scanAlbums(rows *sql.Rows) []AlbumDTO {

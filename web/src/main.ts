@@ -721,6 +721,43 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, 
       e.stopPropagation();
       openAddToPlaylistModal(t);
     });
+    if (playlistId) {
+      row.draggable = true;
+      row.classList.add('draggable-track');
+      row.dataset.trackIndex = String(idx);
+      row.addEventListener('dragstart', (e) => {
+        row.classList.add('dragging');
+        e.dataTransfer?.setData('text/plain', String(idx));
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('dragend', () => {
+        row.classList.remove('dragging');
+        panelBody.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+      });
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        row.classList.add('drag-over');
+      });
+      row.addEventListener('dragleave', () => {
+        row.classList.remove('drag-over');
+      });
+      row.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        row.classList.remove('drag-over');
+        const fromIdx = Number(e.dataTransfer?.getData('text/plain'));
+        if (Number.isNaN(fromIdx) || fromIdx === idx) return;
+        const ids = tracks.map(x => x.id);
+        const [moved] = ids.splice(fromIdx, 1);
+        ids.splice(idx, 0, moved);
+        await fetch(`/api/v1/playlists/${playlistId}/reorder`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ track_ids: ids }),
+        });
+        openPlaylistTracks(playlistId);
+      });
+    }
     if (playlistId && idx > 0) {
       const upBtn = document.createElement('button');
       upBtn.className = 'icon-btn';
@@ -1289,13 +1326,32 @@ function openSettingsView() {
   });
 
   const out = document.getElementById('scan-result')!;
-  const pollStatus = async () => {
-    const s = await fetch('/api/v1/admin/scan/status').then(r => r.json()).catch(() => null);
+  let scanEs: EventSource | null = null;
+  const renderScanStatus = (s: any) => {
     if (!s) return;
     out.textContent = s.running
       ? `Scan (${s.mode}) en cours... ${s.scanned} analysés · ${s.indexed} mis à jour · ${s.skipped} inchangés`
       : `Dernier scan (${s.mode || 'init'}) : ${s.scanned} analysés · ${s.indexed} indexés · ${s.skipped} inchangés · ${s.removed} supprimés`;
-    if (s.running) setTimeout(pollStatus, 1000);
+  };
+  const pollStatus = () => {
+    if (scanEs) return;
+    if (typeof EventSource !== 'undefined') {
+      scanEs = new EventSource('/api/v1/admin/scan/events');
+      scanEs.onmessage = (ev) => {
+        if (!document.body.contains(out)) {
+          scanEs?.close();
+          scanEs = null;
+          return;
+        }
+        try { renderScanStatus(JSON.parse(ev.data)); } catch {}
+      };
+      scanEs.onerror = () => {
+        scanEs?.close();
+        scanEs = null;
+      };
+    } else {
+      fetch('/api/v1/admin/scan/status').then(r => r.json()).then(renderScanStatus).catch(() => {});
+    }
   };
 
   document.getElementById('btn-scan-inc')!.addEventListener('click', async () => {
