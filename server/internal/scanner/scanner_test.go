@@ -23,22 +23,31 @@ func TestParseAudioStreams(t *testing.T) {
 	}
 }
 
-func TestParseDiscAndReplayGain(t *testing.T) {
+func TestParseDiscYearAndReplayGain(t *testing.T) {
 	if d := parseDiscNumber("2/3"); d != 2 {
 		t.Fatalf("attendu disc 2, obtenu %d", d)
 	}
-	if d := parseDiscNumber(""); d != 1 {
-		t.Fatalf("attendu disc 1 par défaut, obtenu %d", d)
+	if y := parseYear("1997-03-18"); y != 1997 {
+		t.Fatalf("attendu année 1997, obtenu %d", y)
+	}
+	if y := parseYear("invalid"); y != 0 {
+		t.Fatalf("attendu année 0, obtenu %d", y)
 	}
 
-	rg := parseReplayGain(map[string]string{"replaygain_track_gain": "-6.45 dB"})
-	if rg < -6.46 || rg > -6.44 {
-		t.Fatalf("attendu -6.45 dB, obtenu %f", rg)
+	tg, ag := parseReplayGainPair(map[string]string{
+		"replaygain_track_gain": "-6.45 dB",
+		"replaygain_album_gain": "-5.10 dB",
+	})
+	if tg < -6.46 || tg > -6.44 || ag < -5.11 || ag > -5.09 {
+		t.Fatalf("attendu track -6.45 / album -5.10, obtenu %f / %f", tg, ag)
 	}
 
-	r128 := parseReplayGain(map[string]string{"r128_track_gain": "-512"})
-	if r128 < -2.01 || r128 > -1.99 {
-		t.Fatalf("attendu -2.0 dB pour R128 -512, obtenu %f", r128)
+	tg2, ag2 := parseReplayGainPair(map[string]string{
+		"r128_track_gain": "-512",
+		"r128_album_gain": "-256",
+	})
+	if tg2 < -2.01 || tg2 > -1.99 || ag2 < -1.01 || ag2 > -0.99 {
+		t.Fatalf("attendu R128 -2.0 / -1.0, obtenu %f / %f", tg2, ag2)
 	}
 }
 

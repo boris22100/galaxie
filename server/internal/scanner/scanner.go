@@ -141,7 +141,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 
-		artistName, albumTitle, genre, trackTitle, trackNum, discNum, durationMs, sampleRate, bitDepth, replaygainDb := probeFile(path, rootDir, d.Name())
+		artistName, albumTitle, genre, trackTitle, trackNum, discNum, albumYear, durationMs, sampleRate, bitDepth, replaygainDb, replaygainAlbumDb := probeFile(path, rootDir, d.Name())
 
 		artistImg := ensureArtistImage(artistName, coversDir, triedArtists)
 		artistID, err := upsertArtist(conn, artistName, artistImg)
@@ -166,9 +166,12 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 
+		if albumYear > 0 {
+			_, _ = conn.Exec(`UPDATE albums SET year = ? WHERE id = ? AND (year = 0 OR year IS NULL OR is_custom = 0)`, albumYear, albumID)
+		}
 		_, err = conn.Exec(`
-			INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth, replaygain_db)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth, replaygain_db, replaygain_album_db)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT(file_path) DO UPDATE SET
 						album_id=excluded.album_id,
 						artist_id=excluded.artist_id,
@@ -180,8 +183,9 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 						file_mtime=excluded.file_mtime,
 						sample_rate=excluded.sample_rate,
 						bit_depth=excluded.bit_depth,
-						replaygain_db=excluded.replaygain_db
-				`, albumID, artistID, trackTitle, trackNum, discNum, durationMs, path, info.Size(), info.ModTime().Unix(), strings.TrimPrefix(ext, "."), sampleRate, bitDepth, replaygainDb)
+						replaygain_db=excluded.replaygain_db,
+						replaygain_album_db=excluded.replaygain_album_db
+				`, albumID, artistID, trackTitle, trackNum, discNum, durationMs, path, info.Size(), info.ModTime().Unix(), strings.TrimPrefix(ext, "."), sampleRate, bitDepth, replaygainDb, replaygainAlbumDb)
 		if err != nil {
 			log.Printf("Erreur insertion %s: %v", path, err)
 			return nil
@@ -234,22 +238,58 @@ func parseDiscNumber(raw string) int {
 	return 1
 }
 
-func parseReplayGain(tags map[string]string) float64 {
-	if raw := firstNonEmpty(tags["replaygain_track_gain"], tags["replaygain_album_gain"]); raw != "" {
-		cleaned := strings.TrimSpace(strings.TrimSuffix(strings.ToLower(raw), "db"))
-		if v, err := strconv.ParseFloat(strings.TrimSpace(cleaned), 64); err == nil {
-			return v
-		}
+func parseYear(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 4 {
+		return 0
 	}
-	if raw := firstNonEmpty(tags["r128_track_gain"], tags["r128_album_gain"]); raw != "" {
-		if v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
-			return v / 256.0
+	for i := 0; i <= len(raw)-4; i++ {
+		chunk := raw[i : i+4]
+		if chunk[0] >= '1' && chunk[0] <= '2' &&
+			chunk[1] >= '0' && chunk[1] <= '9' &&
+			chunk[2] >= '0' && chunk[2] <= '9' &&
+			chunk[3] >= '0' && chunk[3] <= '9' {
+			if y, err := strconv.Atoi(chunk); err == nil && y >= 1900 && y <= 2100 {
+				return y
+			}
 		}
 	}
 	return 0
 }
 
-func probeFile(path, rootDir, fileName string) (artist, album, genre, title string, trackNum, discNum, durationMs int, sampleRate, bitDepth int, replaygainDb float64) {
+func parseGainValue(raw string, isR128 bool) (float64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	if isR128 {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil {
+			return v / 256.0, true
+		}
+		return 0, false
+	}
+	cleaned := strings.TrimSpace(strings.TrimSuffix(strings.ToLower(raw), "db"))
+	if v, err := strconv.ParseFloat(strings.TrimSpace(cleaned), 64); err == nil {
+		return v, true
+	}
+	return 0, false
+}
+
+func parseReplayGainPair(tags map[string]string) (trackGain, albumGain float64) {
+	if v, ok := parseGainValue(tags["replaygain_track_gain"], false); ok {
+		trackGain = v
+	} else if v, ok := parseGainValue(tags["r128_track_gain"], true); ok {
+		trackGain = v
+	}
+	if v, ok := parseGainValue(tags["replaygain_album_gain"], false); ok {
+		albumGain = v
+	} else if v, ok := parseGainValue(tags["r128_album_gain"], true); ok {
+		albumGain = v
+	}
+	return trackGain, albumGain
+}
+
+func probeFile(path, rootDir, fileName string) (artist, album, genre, title string, trackNum, discNum, year, durationMs int, sampleRate, bitDepth int, replaygainDb, replaygainAlbumDb float64) {
 	rel, _ := filepath.Rel(rootDir, path)
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	artist = "Artiste inconnu"
@@ -312,7 +352,8 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 		}
 	}
 	discNum = parseDiscNumber(firstNonEmpty(tags["disc"], tags["discnumber"], tags["tpos"]))
-	replaygainDb = parseReplayGain(tags)
+	year = parseYear(firstNonEmpty(tags["date"], tags["year"], tags["originalyear"], tags["tdrc"], tags["tyer"]))
+	replaygainDb, replaygainAlbumDb = parseReplayGainPair(tags)
 	return
 }
 

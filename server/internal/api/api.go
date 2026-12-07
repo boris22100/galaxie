@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,27 +34,29 @@ type AlbumDTO struct {
 	ArtistID        int64  `json:"artist_id"`
 	Title           string `json:"title"`
 	Artist          string `json:"artist"`
+	Year            int    `json:"year,omitempty"`
 	Genre           string `json:"genre"`
 	CoverHash       string `json:"cover_hash"`
 	ArtistImageHash string `json:"artist_image_hash,omitempty"`
 }
 
 type TrackDTO struct {
-	ID           int64   `json:"id"`
-	AlbumID      int64   `json:"album_id"`
-	Title        string  `json:"title"`
-	Artist       string  `json:"artist"`
-	Album        string  `json:"album"`
-	CoverHash    string  `json:"cover_hash"`
-	TrackNum     int     `json:"track_num"`
-	DiscNum      int     `json:"disc_num"`
-	DurationMs   int     `json:"duration_ms"`
-	Format       string  `json:"format"`
-	SampleRate   int     `json:"sample_rate,omitempty"`
-	BitDepth     int     `json:"bit_depth,omitempty"`
-	ReplayGainDb float64 `json:"replaygain_db,omitempty"`
-	IsFavorite   bool    `json:"is_favorite"`
-	PlayCount    int     `json:"play_count"`
+	ID                int64   `json:"id"`
+	AlbumID           int64   `json:"album_id"`
+	Title             string  `json:"title"`
+	Artist            string  `json:"artist"`
+	Album             string  `json:"album"`
+	CoverHash         string  `json:"cover_hash"`
+	TrackNum          int     `json:"track_num"`
+	DiscNum           int     `json:"disc_num"`
+	DurationMs        int     `json:"duration_ms"`
+	Format            string  `json:"format"`
+	SampleRate        int     `json:"sample_rate,omitempty"`
+	BitDepth          int     `json:"bit_depth,omitempty"`
+	ReplayGainDb      float64 `json:"replaygain_db,omitempty"`
+	ReplayGainAlbumDb float64 `json:"replaygain_album_db,omitempty"`
+	IsFavorite        bool    `json:"is_favorite"`
+	PlayCount         int     `json:"play_count"`
 }
 
 func currentUserID(r *http.Request) int64 {
@@ -73,6 +76,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/artists/{id}/albums", s.handleArtistAlbums)
 	mux.HandleFunc("GET /api/v1/genres", s.handleGenres)
 	mux.HandleFunc("GET /api/v1/genres/{name}/albums", s.handleGenreAlbums)
+	mux.HandleFunc("GET /api/v1/years", s.handleYears)
+	mux.HandleFunc("GET /api/v1/years/{year}/albums", s.handleYearAlbums)
 	mux.HandleFunc("GET /api/v1/favorites", s.handleFavorites)
 	mux.HandleFunc("POST /api/v1/tracks/{id}/favorite", s.handleToggleFavorite)
 	mux.HandleFunc("GET /api/v1/recent", s.handleRecent)
@@ -95,7 +100,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 
 const trackSelectForUser = `
 	SELECT t.id, t.album_id, t.title, ar.name, al.title, al.cover_hash, t.track_num, t.disc_num, t.duration_ms, t.format,
-	       t.sample_rate, t.bit_depth, t.replaygain_db,
+	       t.sample_rate, t.bit_depth, t.replaygain_db, t.replaygain_album_db,
 	       CASE WHEN uf.track_id IS NOT NULL THEN 1 ELSE 0 END AS is_fav,
 	       COALESCE(up.play_count, 0) AS plays
 	FROM tracks t
@@ -107,7 +112,7 @@ const trackSelectForUser = `
 
 func (s *Server) handleGlobe(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		ORDER BY al.id DESC
 	`)
@@ -138,9 +143,9 @@ func (s *Server) handleAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	var al AlbumDTO
 	err = s.DB.QueryRow(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?
-	`, id).Scan(&al.ID, &al.ArtistID, &al.Title, &al.Artist, &al.Genre, &al.CoverHash, &al.ArtistImageHash)
+	`, id).Scan(&al.ID, &al.ArtistID, &al.Title, &al.Artist, &al.Year, &al.Genre, &al.CoverHash, &al.ArtistImageHash)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -202,9 +207,9 @@ func (s *Server) handleArtists(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleArtistAlbums(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	rows, err := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.artist_id = ? ORDER BY al.title
+		WHERE al.artist_id = ? ORDER BY CASE WHEN al.year > 0 THEN 0 ELSE 1 END, al.year DESC, al.title
 	`, id)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -214,34 +219,158 @@ func (s *Server) handleArtistAlbums(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, scanAlbums(rows))
 }
 
+func splitGenres(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ';' || r == '/' || r == ',' || r == '|'
+	})
+	seen := map[string]bool{}
+	out := []string{}
+	for _, p := range parts {
+		g := strings.TrimSpace(p)
+		if g == "" {
+			continue
+		}
+		k := strings.ToLower(g)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, g)
+	}
+	return out
+}
+
 func (s *Server) handleGenres(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.DB.Query(`SELECT genre FROM albums WHERE genre != ''`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+
+	type gStat struct {
+		name  string
+		count int
+	}
+	byKey := map[string]*gStat{}
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) != nil {
+			continue
+		}
+		for _, g := range splitGenres(raw) {
+			k := strings.ToLower(g)
+			if st, ok := byKey[k]; ok {
+				st.count++
+			} else {
+				byKey[k] = &gStat{name: g, count: 1}
+			}
+		}
+	}
+
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	res := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
+		st := byKey[k]
+		res = append(res, map[string]any{"name": st.name, "album_count": st.count})
+	}
+	writeJSON(w, res)
+}
+
+func (s *Server) handleGenreAlbums(w http.ResponseWriter, r *http.Request) {
+	target := strings.ToLower(strings.TrimSpace(r.PathValue("name")))
 	rows, err := s.DB.Query(`
-		SELECT genre, COUNT(*) as cnt FROM albums
-		WHERE genre != '' GROUP BY genre ORDER BY genre
+		SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
+		FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		ORDER BY CASE WHEN al.year > 0 THEN 0 ELSE 1 END, al.year DESC, al.title
 	`)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	defer rows.Close()
-	res := []map[string]any{}
-	for rows.Next() {
-		var name string
-		var cnt int
-		if rows.Scan(&name, &cnt) == nil {
-			res = append(res, map[string]any{"name": name, "album_count": cnt})
+
+	all := scanAlbums(rows)
+	filtered := []AlbumDTO{}
+	for _, al := range all {
+		for _, g := range splitGenres(al.Genre) {
+			if strings.ToLower(g) == target {
+				filtered = append(filtered, al)
+				break
+			}
 		}
 	}
-	writeJSON(w, res)
+	writeJSON(w, filtered)
 }
 
-func (s *Server) handleGenreAlbums(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
+func (s *Server) handleYears(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
-		FROM albums al JOIN artists ar ON ar.id = al.artist_id
-		WHERE al.genre = ? ORDER BY al.title
-	`, name)
+		SELECT year, COUNT(*) as cnt FROM albums
+		WHERE year > 0 GROUP BY year ORDER BY year DESC
+	`)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+
+	years := []map[string]any{}
+	decadeCounts := map[int]int{}
+	for rows.Next() {
+		var y, cnt int
+		if rows.Scan(&y, &cnt) == nil {
+			years = append(years, map[string]any{"year": y, "album_count": cnt})
+			decadeCounts[(y/10)*10] += cnt
+		}
+	}
+
+	decKeys := make([]int, 0, len(decadeCounts))
+	for d := range decadeCounts {
+		decKeys = append(decKeys, d)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(decKeys)))
+
+	decades := make([]map[string]any, 0, len(decKeys))
+	for _, d := range decKeys {
+		decades = append(decades, map[string]any{"decade": fmt.Sprintf("%ds", d), "album_count": decadeCounts[d]})
+	}
+	writeJSON(w, map[string]any{"years": years, "decades": decades})
+}
+
+func (s *Server) handleYearAlbums(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.PathValue("year"))
+	var rows *sql.Rows
+	var err error
+	if strings.HasSuffix(raw, "s") {
+		base, pErr := strconv.Atoi(strings.TrimSuffix(raw, "s"))
+		if pErr != nil || base < 1900 {
+			http.Error(w, "invalid decade", 400)
+			return
+		}
+		rows, err = s.DB.Query(`
+			SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
+			FROM albums al JOIN artists ar ON ar.id = al.artist_id
+			WHERE al.year >= ? AND al.year <= ?
+			ORDER BY al.year DESC, al.title
+		`, base, base+9)
+	} else {
+		y, pErr := strconv.Atoi(raw)
+		if pErr != nil || y < 1900 {
+			http.Error(w, "invalid year", 400)
+			return
+		}
+		rows, err = s.DB.Query(`
+			SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
+			FROM albums al JOIN artists ar ON ar.id = al.artist_id
+			WHERE al.year = ?
+			ORDER BY al.title
+		`, y)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -446,7 +575,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	alRows, _ := s.DB.Query(`
-		SELECT al.id, al.artist_id, al.title, ar.name, al.genre, al.cover_hash, ar.image_hash
+		SELECT al.id, al.artist_id, al.title, ar.name, al.year, al.genre, al.cover_hash, ar.image_hash
 		FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		WHERE al.title LIKE ? OR ar.name LIKE ? LIMIT 12
 	`, like, like)
@@ -538,7 +667,7 @@ func scanAlbums(rows *sql.Rows) []AlbumDTO {
 	res := []AlbumDTO{}
 	for rows.Next() {
 		var a AlbumDTO
-		if rows.Scan(&a.ID, &a.ArtistID, &a.Title, &a.Artist, &a.Genre, &a.CoverHash, &a.ArtistImageHash) == nil {
+		if rows.Scan(&a.ID, &a.ArtistID, &a.Title, &a.Artist, &a.Year, &a.Genre, &a.CoverHash, &a.ArtistImageHash) == nil {
 			res = append(res, a)
 		}
 	}
@@ -550,7 +679,7 @@ func scanTracks(rows *sql.Rows) []TrackDTO {
 	for rows.Next() {
 		var t TrackDTO
 		var fav int
-		if err := rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DiscNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &t.ReplayGainDb, &fav, &t.PlayCount); err == nil {
+		if err := rows.Scan(&t.ID, &t.AlbumID, &t.Title, &t.Artist, &t.Album, &t.CoverHash, &t.TrackNum, &t.DiscNum, &t.DurationMs, &t.Format, &t.SampleRate, &t.BitDepth, &t.ReplayGainDb, &t.ReplayGainAlbumDb, &fav, &t.PlayCount); err == nil {
 			t.IsFavorite = fav == 1
 			res = append(res, t)
 		} else {

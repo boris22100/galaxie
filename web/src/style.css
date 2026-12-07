@@ -434,3 +434,51 @@ html, body {
 .lyric-line:hover {
   background: rgba(255, 255, 255, 0.06);
 }
+
+
+/* --- v0.7.1 : File interactive, Sleep Timer & Toast --- */
+.list-row.queue-current {
+  border-color: var(--accent);
+  background: rgba(45, 212, 191, 0.12);
+}
+.queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.sleep-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  background: rgba(167, 139, 250, 0.18);
+  color: #c4b5fd;
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  vertical-align: middle;
+}
+.galaxie-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 94px;
+  transform: translateX(-50%) translateY(12px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  background: rgba(11, 34, 42, 0.94);
+  color: #e6f4f1;
+  border: 1px solid rgba(45, 212, 191, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 9999;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.galaxie-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
