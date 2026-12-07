@@ -338,7 +338,7 @@ function syncPlayerFavUI(isFav: boolean) {
 async function openAlbumTracks(albumId: number) {
   const data = await fetch(`/api/v1/albums/${albumId}`).then(r => r.json());
   const al: Album = data.album;
-  openPanel(`${escapeHtml(al.artist)} — ${escapeHtml(al.title)}`);
+  openPanel(`${al.artist} — ${al.title}`);
   const cover = al.cover_hash ? `<img src="${mediaUrl(`/api/v1/covers/${al.cover_hash}`)}" />` : '';
   const hero = `<div class="album-hero">${cover}<div><div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)} · ${escapeHtml(al.genre)}</div></div></div>`;
   renderTrackList(data.tracks, hero);
@@ -517,7 +517,7 @@ async function refreshPlaylists() {
   playlistsCache.forEach(p => {
     const b = document.createElement('button');
     b.className = 'nav-item';
-    b.textContent = `  • ${escapeHtml(p.name)} (${p.track_count})`;
+    b.textContent = `  • ${p.name} (${p.track_count})`;
     b.addEventListener('click', () => openPlaylistTracks(p.id));
     box.appendChild(b);
   });
@@ -1020,7 +1020,7 @@ async function renderAdminUsers() {
     const delBtn = u.id !== currentUser?.id ? `<button class="icon-btn" data-del-uid="${u.id}" title="Supprimer">✕</button>` : '';
     row.innerHTML = `<div class="list-title">${escapeHtml(u.username)} <span class="list-sub">(${u.role})</span></div>${delBtn}`;
     row.querySelector('[data-del-uid]')?.addEventListener('click', async () => {
-      openConfirmModal(`Supprimer l'utilisateur "${escapeHtml(u.username)}" ?`, async () => {
+      openConfirmModal(`Supprimer l'utilisateur "${u.username}" ?`, async () => {
         await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
         renderUserSessions();
   renderAdminUsers();
@@ -1165,7 +1165,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     const hits = raycaster.intersectObjects(globeSprites.map(s => s.sprite));
     if (hits.length > 0) {
       const al: Album = hits[0].object.userData.album;
-      globeTooltip.textContent = `${escapeHtml(al.artist)} — ${escapeHtml(al.title)}`;
+      globeTooltip.textContent = `${al.artist} — ${al.title}`;
       globeTooltip.style.left = `${e.clientX}px`;
       globeTooltip.style.top = `${e.clientY}px`;
       globeTooltip.classList.remove('hidden');
@@ -1203,7 +1203,7 @@ function parseLrc(raw: string): LyricLine[] {
 async function openLyricsView() {
   const t = queue[queueIdx];
   if (!t) return;
-  openPanel(`Paroles — ${escapeHtml(t.title)}`);
+  openPanel(`Paroles — ${t.title}`);
   panelBody.innerHTML = '<div class="list-sub" style="text-align:center">Recherche des paroles...</div>';
   lyricsTrackId = t.id;
   activeLyrics = [];

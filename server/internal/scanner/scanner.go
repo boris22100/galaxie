@@ -158,7 +158,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 		`, path).Scan(&albumID, &isCustom)
 
 		if isCustom != 1 || albumID == 0 {
-			albumKey := strings.ToLower(artistName + "|" + albumTitle)
+			albumKey := normalizeMetaKey(artistName) + "|" + normalizeMetaKey(albumTitle)
 			coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedAlbums)
 			albumID, err = upsertAlbum(conn, artistID, albumTitle, genre, coverHash)
 			if err != nil {
@@ -201,6 +201,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 	}
+	deduplicateLibrary(conn)
 	conn.Exec(`DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)`)
 	conn.Exec(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)`)
 	if removed > 0 {
@@ -463,12 +464,54 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+var metaKeyReplacer = strings.NewReplacer(
+	"’", "'",
+	"‘", "'",
+	"ʼ", "'",
+	"´", "'",
+	"`", "'",
+	"“", `"`,
+	"”", `"`,
+	"«", `"`,
+	"»", `"`,
+	"–", "-",
+	"—", "-",
+	"−", "-",
+)
+
+func normalizeMetaKey(s string) string {
+	s = metaKeyReplacer.Replace(strings.TrimSpace(s))
+	s = strings.ToLower(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func upsertArtist(conn *sql.DB, name, imageHash string) (int64, error) {
-	_, err := conn.Exec(`
+	norm := normalizeMetaKey(name)
+	rows, err := conn.Query(`SELECT id, name FROM artists ORDER BY id ASC`)
+	if err == nil {
+		var matchedID int64
+		for rows.Next() {
+			var id int64
+			var existingName string
+			if rows.Scan(&id, &existingName) == nil && normalizeMetaKey(existingName) == norm {
+				matchedID = id
+				break
+			}
+		}
+		rows.Close()
+		if matchedID > 0 {
+			if imageHash != "" {
+				_, _ = conn.Exec(`UPDATE artists SET image_hash = ? WHERE id = ? AND image_hash = ''`, imageHash, matchedID)
+			}
+			return matchedID, nil
+		}
+	}
+
+	_, err = conn.Exec(`
 		INSERT INTO artists (name, sort_name, image_hash) VALUES (?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
 			image_hash = CASE WHEN excluded.image_hash != '' THEN excluded.image_hash ELSE artists.image_hash END
-	`, name, strings.ToLower(name), imageHash)
+	`, name, norm, imageHash)
 	if err != nil {
 		return 0, err
 	}
@@ -478,7 +521,31 @@ func upsertArtist(conn *sql.DB, name, imageHash string) (int64, error) {
 }
 
 func upsertAlbum(conn *sql.DB, artistID int64, title, genre, coverHash string) (int64, error) {
-	_, err := conn.Exec(`
+	norm := normalizeMetaKey(title)
+	rows, err := conn.Query(`SELECT id, title FROM albums WHERE artist_id = ? ORDER BY id ASC`, artistID)
+	if err == nil {
+		var matchedID int64
+		for rows.Next() {
+			var id int64
+			var existingTitle string
+			if rows.Scan(&id, &existingTitle) == nil && normalizeMetaKey(existingTitle) == norm {
+				matchedID = id
+				break
+			}
+		}
+		rows.Close()
+		if matchedID > 0 {
+			if genre != "" && genre != "Inconnu" {
+				_, _ = conn.Exec(`UPDATE albums SET genre = ? WHERE id = ? AND (genre = '' OR genre = 'Inconnu')`, genre, matchedID)
+			}
+			if coverHash != "" {
+				_, _ = conn.Exec(`UPDATE albums SET cover_hash = ? WHERE id = ? AND cover_hash = ''`, coverHash, matchedID)
+			}
+			return matchedID, nil
+		}
+	}
+
+	_, err = conn.Exec(`
 		INSERT INTO albums (artist_id, title, genre, cover_hash) VALUES (?, ?, ?, ?)
 		ON CONFLICT(artist_id, title) DO UPDATE SET
 			genre = CASE WHEN excluded.genre != 'Inconnu' THEN excluded.genre ELSE albums.genre END,
@@ -490,6 +557,89 @@ func upsertAlbum(conn *sql.DB, artistID int64, title, genre, coverHash string) (
 	var id int64
 	err = conn.QueryRow(`SELECT id FROM albums WHERE artist_id = ? AND title = ?`, artistID, title).Scan(&id)
 	return id, err
+}
+
+func deduplicateLibrary(conn *sql.DB) {
+	// 1. Fusion des artistes doublons (casse / apostrophes)
+	aRows, err := conn.Query(`SELECT id, name, image_hash FROM artists ORDER BY id ASC`)
+	if err == nil {
+		type artistRec struct {
+			id   int64
+			name string
+			img  string
+		}
+		var all []artistRec
+		for aRows.Next() {
+			var r artistRec
+			if aRows.Scan(&r.id, &r.name, &r.img) == nil {
+				all = append(all, r)
+			}
+		}
+		aRows.Close()
+
+		byKey := map[string]artistRec{}
+		for _, a := range all {
+			k := normalizeMetaKey(a.name)
+			keep, exists := byKey[k]
+			if !exists {
+				byKey[k] = a
+				continue
+			}
+			_, _ = conn.Exec(`UPDATE tracks SET artist_id = ? WHERE artist_id = ?`, keep.id, a.id)
+			_, _ = conn.Exec(`UPDATE OR IGNORE albums SET artist_id = ? WHERE artist_id = ?`, keep.id, a.id)
+			if keep.img == "" && a.img != "" {
+				_, _ = conn.Exec(`UPDATE artists SET image_hash = ? WHERE id = ?`, a.img, keep.id)
+				keep.img = a.img
+				byKey[k] = keep
+			}
+			_, _ = conn.Exec(`DELETE FROM artists WHERE id = ?`, a.id)
+		}
+	}
+
+	// 2. Fusion des albums doublons d'un même artiste (ex: L’École... vs L'école...)
+	alRows, err := conn.Query(`SELECT id, artist_id, title, genre, cover_hash FROM albums ORDER BY id ASC`)
+	if err == nil {
+		type albumRec struct {
+			id       int64
+			artistID int64
+			title    string
+			genre    string
+			cover    string
+		}
+		var all []albumRec
+		for alRows.Next() {
+			var r albumRec
+			if alRows.Scan(&r.id, &r.artistID, &r.title, &r.genre, &r.cover) == nil {
+				all = append(all, r)
+			}
+		}
+		alRows.Close()
+
+		type albKey struct {
+			artistID int64
+			norm     string
+		}
+		byKey := map[albKey]albumRec{}
+		for _, al := range all {
+			k := albKey{artistID: al.artistID, norm: normalizeMetaKey(al.title)}
+			keep, exists := byKey[k]
+			if !exists {
+				byKey[k] = al
+				continue
+			}
+			_, _ = conn.Exec(`UPDATE tracks SET album_id = ? WHERE album_id = ?`, keep.id, al.id)
+			if keep.cover == "" && al.cover != "" {
+				_, _ = conn.Exec(`UPDATE albums SET cover_hash = ? WHERE id = ?`, al.cover, keep.id)
+				keep.cover = al.cover
+			}
+			if (keep.genre == "" || keep.genre == "Inconnu") && al.genre != "" && al.genre != "Inconnu" {
+				_, _ = conn.Exec(`UPDATE albums SET genre = ? WHERE id = ?`, al.genre, keep.id)
+				keep.genre = al.genre
+			}
+			byKey[k] = keep
+			_, _ = conn.Exec(`DELETE FROM albums WHERE id = ?`, al.id)
+		}
+	}
 }
 
 func parseAudioStreams(streams []ffprobeStream) (sampleRate, bitDepth int) {
