@@ -2939,12 +2939,18 @@ document.addEventListener('keydown', (e) => {
 (() => {
   const bar = document.getElementById('player-bar');
   const btn = document.getElementById('btn-player-toggle');
+  const panel = document.getElementById('panel');
   if (!bar || !btn) return;
+
   const KEY = 'galaxie-player-compact';
   const stored = localStorage.getItem(KEY);
-  let compact = stored !== null ? stored === '1' : window.innerWidth <= 640;
+  let userCompact = stored !== null ? stored === '1' : window.innerWidth <= 640;
+  let effectiveCompact = userCompact;
 
-  const applyPlayerMode = () => {
+  const isPanelOpen = () => Boolean(panel && !panel.classList.contains('hidden'));
+
+  const renderPlayerMode = (compact: boolean) => {
+    effectiveCompact = compact;
     bar.classList.toggle('player-compact', compact);
     bar.classList.toggle('player-expanded', !compact);
     btn.title = compact ? 'Agrandir le lecteur' : 'Réduire le lecteur';
@@ -2954,11 +2960,25 @@ document.addEventListener('keydown', (e) => {
       : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
   };
 
-  applyPlayerMode();
+  const syncWithPanel = () => {
+    // Si une liste est ouverte : toujours réduit. Sinon : respecte la préférence utilisateur.
+    renderPlayerMode(isPanelOpen() ? true : userCompact);
+  };
+
+  syncWithPanel();
+
+  if (panel) {
+    new MutationObserver(() => syncWithPanel()).observe(panel, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
+
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    compact = !compact;
-    localStorage.setItem(KEY, compact ? '1' : '0');
-    applyPlayerMode();
+    const nextCompact = !effectiveCompact;
+    userCompact = nextCompact;
+    localStorage.setItem(KEY, userCompact ? '1' : '0');
+    renderPlayerMode(nextCompact);
   });
 })();
