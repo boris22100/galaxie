@@ -69,6 +69,17 @@ let activeDeck: HTMLAudioElement = deckA;
 let standbyDeck: HTMLAudioElement = deckB;
 let preloadedTrackId = -1;
 let gaplessSwapped = false;
+let gaplessEnabled = localStorage.getItem('galaxie-gapless') !== '0';
+let gaplessTimer: number | null = null;
+let gaplessScheduledForId = -1;
+
+function clearGaplessTimer() {
+  if (gaplessTimer !== null) {
+    window.clearTimeout(gaplessTimer);
+    gaplessTimer = null;
+  }
+  gaplessScheduledForId = -1;
+}
 type ReplayGainMode = 'off' | 'track' | 'album';
 let rgMode: ReplayGainMode = (() => {
   const saved = localStorage.getItem('galaxie-rg-mode');
@@ -455,37 +466,69 @@ function commitStandbyTransition(nextIdx: number, startVolume: number) {
 
 function scheduleCrossfade() {
   if (crossfadeTimer) { window.clearInterval(crossfadeTimer); crossfadeTimer = null; }
+  clearGaplessTimer();
   isFading = false;
   const currentTrack = queue[queueIdx];
   const baseVol = computeTargetVolume(currentTrack);
   activeDeck.volume = baseVol;
 
   crossfadeTimer = window.setInterval(() => {
-    if (activeDeck.paused || !activeDeck.duration || !isFinite(activeDeck.duration)) return;
+    if (activeDeck.paused || !activeDeck.duration || !isFinite(activeDeck.duration)) {
+      if (gaplessTimer !== null) clearGaplessTimer();
+      return;
+    }
     const rem = activeDeck.duration - activeDeck.currentTime;
 
-    if (sleepMode === 'end-of-track') return;
-    if (rem <= 14 && rem > 0) {
+    if (sleepMode === 'end-of-track') {
+      clearGaplessTimer();
+      return;
+    }
+    if (rem <= 18 && rem > 0) {
       preloadStandbyTrack();
     }
 
     const nextIdx = getNextQueueIndex();
     if (nextIdx < 0 || !queue[nextIdx]) return;
+    const nextTrack = queue[nextIdx];
 
     if (crossfadeSec <= 0) {
-      if (rem <= 0.07 && rem > 0 && !gaplessSwapped && standbyDeck.readyState >= 2) {
-        const oldDeck = activeDeck;
-        const nextVol = computeTargetVolume(queue[nextIdx]);
-        commitStandbyTransition(nextIdx, nextVol);
-        window.setTimeout(() => {
-          oldDeck.pause();
-          oldDeck.currentTime = 0;
-          gaplessSwapped = false;
-        }, 120);
-      } else if (!isFading) {
+      if (gaplessEnabled && !gaplessSwapped && standbyDeck.readyState >= 2) {
+        // Armement haute précision dans les 1.5 dernières secondes (compense ~25 ms de latence audio)
+        if (rem <= 1.5 && rem > 0.04 && gaplessScheduledForId !== nextTrack.id) {
+          clearGaplessTimer();
+          gaplessScheduledForId = nextTrack.id;
+          const delayMs = Math.max(0, Math.round((rem - 0.025) * 1000));
+          const expectedDeck = activeDeck;
+          gaplessTimer = window.setTimeout(() => {
+            gaplessTimer = null;
+            if (activeDeck !== expectedDeck || activeDeck.paused || gaplessSwapped || sleepMode === 'end-of-track') return;
+            const liveNextIdx = getNextQueueIndex();
+            if (liveNextIdx < 0 || !queue[liveNextIdx]) return;
+            const oldDeck = activeDeck;
+            const nextVol = computeTargetVolume(queue[liveNextIdx]);
+            commitStandbyTransition(liveNextIdx, nextVol);
+            window.setTimeout(() => {
+              oldDeck.pause();
+              oldDeck.currentTime = 0;
+              gaplessSwapped = false;
+            }, 140);
+          }, delayMs);
+        } else if (rem <= 0.04 && rem > 0 && gaplessTimer === null) {
+          const oldDeck = activeDeck;
+          const nextVol = computeTargetVolume(nextTrack);
+          commitStandbyTransition(nextIdx, nextVol);
+          window.setTimeout(() => {
+            oldDeck.pause();
+            oldDeck.currentTime = 0;
+            gaplessSwapped = false;
+          }, 120);
+        }
+      }
+      if (!isFading) {
         activeDeck.volume = computeTargetVolume(queue[queueIdx]);
       }
     } else {
+      clearGaplessTimer();
       if (rem <= crossfadeSec && rem > 0) {
         const ratio = Math.max(0, Math.min(1, rem / crossfadeSec));
         if (!isFading && standbyDeck.readyState >= 2) {
@@ -495,7 +538,7 @@ function scheduleCrossfade() {
         }
         activeDeck.volume = Math.max(0.01, baseVol * ratio);
         if (isFading) {
-          const nextVol = computeTargetVolume(queue[nextIdx]);
+          const nextVol = computeTargetVolume(nextTrack);
           standbyDeck.volume = Math.min(nextVol, nextVol * (1 - ratio));
         }
       } else if (!isFading) {
@@ -1175,6 +1218,11 @@ function openSettingsView() {
     </div>
 
         <div class="list-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
+    <div class="settings-section-title">LECTURE SANS BLANC (GAPLESS)</div>
+    <div class="theme-row">
+      <button class="pill ${gaplessEnabled ? 'pill-dark' : 'pill-light'}" data-gapless="1">Activé</button>
+      <button class="pill ${!gaplessEnabled ? 'pill-dark' : 'pill-light'}" data-gapless="0">Désactivé</button>
+    </div>
     <div class="settings-section-title">FONDU ENCHAÎNÉ (CROSSFADE)</div>
 <div class="theme-row">
       <button class="pill ${(localStorage.getItem('galaxie-crossfade') || '0') === '0' ? 'pill-dark' : 'pill-light'}" data-set-crossfade="0">Désactivé</button>

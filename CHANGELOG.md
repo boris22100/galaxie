@@ -4,6 +4,14 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.1] - 2026-12-07
+
+### Ajouté
+- **Vraie lecture Gapless** : ordonnanceur haute précision armé dans les 1,5 dernières secondes (compensation ~25 ms de latence audio + préchargement anticipé à 18 s) pour enchaîner sans blanc les albums live et conceptuels.
+- **Paramètre Gapless** : option dédiée `Activé / Désactivé` dans les Paramètres.
+
+---
+
 ## [0.8.0] - 2026-12-07
 
 ### Ajouté
