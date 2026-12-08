@@ -4,6 +4,17 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.8.7] - 2026-12-08
+
+### Corrigé
+- **Mémoire rate-limit (`auth.go`)** : purge périodique (ticker 6 h + garde-fou > 1 000 entrées) des IPs expirées dans `loginRates`.
+- **Nettoyage des partages expirés (`shares.go`, `auth.go`)** : suppression immédiate en base à la lecture d'un lien expiré + balayage automatique toutes les 6 h.
+
+### Amélioré
+- **Pool SQLite WAL (`db.go`)** : passage de `SetMaxOpenConns(1)` à `SetMaxOpenConns(8)` / `SetMaxIdleConns(4)` pour autoriser les lectures concurrentes (streams, API, SSE) pendant les scans.
+
+---
+
 ## [0.8.6] - 2026-12-07
 
 ### Ajouté

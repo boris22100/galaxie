@@ -15,7 +15,8 @@ func Open(dataDir string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn.SetMaxOpenConns(1)
+	conn.SetMaxOpenConns(8)
+	conn.SetMaxIdleConns(4)
 	if err := migrate(conn); err != nil {
 		conn.Close()
 		return nil, err

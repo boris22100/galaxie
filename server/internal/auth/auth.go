@@ -85,7 +85,21 @@ func NewService(db *sql.DB) *Service {
 }
 
 func (s *Service) purgeExpiredSessions() {
-	_, _ = s.DB.Exec(`DELETE FROM sessions WHERE expires_at < ?`, time.Now().UTC().Format(time.RFC3339))
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.DB.Exec(`DELETE FROM sessions WHERE expires_at < ?`, now)
+	_, _ = s.DB.Exec(`DELETE FROM shares WHERE expires_at IS NOT NULL AND expires_at != '' AND expires_at < ?`, now)
+	s.purgeExpiredRates()
+}
+
+func (s *Service) purgeExpiredRates() {
+	now := time.Now()
+	s.rateMu.Lock()
+	for ip, e := range s.loginRates {
+		if now.After(e.reset) {
+			delete(s.loginRates, ip)
+		}
+	}
+	s.rateMu.Unlock()
 }
 
 func (s *Service) allowLogin(r *http.Request) bool {
@@ -107,6 +121,14 @@ func (s *Service) allowLogin(r *http.Request) bool {
 	now := time.Now()
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
+
+	if len(s.loginRates) > 1000 {
+		for k, v := range s.loginRates {
+			if now.After(v.reset) {
+				delete(s.loginRates, k)
+			}
+		}
+	}
 
 	e, ok := s.loginRates[ip]
 	if !ok || now.After(e.reset) {

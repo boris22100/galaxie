@@ -51,6 +51,7 @@ func (s *Server) resolveValidShare(token string) (kind string, targetID int64, u
 	}
 	if expiresAt.Valid && expiresAt.String != "" {
 		if t, parseErr := time.Parse(time.RFC3339, expiresAt.String); parseErr == nil && time.Now().After(t) {
+			_, _ = s.DB.Exec(`DELETE FROM shares WHERE token = ?`, token)
 			return "", 0, 0, expiresAt, sql.ErrNoRows
 		}
 	}
