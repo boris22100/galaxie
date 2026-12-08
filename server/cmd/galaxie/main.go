@@ -40,6 +40,9 @@ func main() {
 		if n, err := scanner.ScanDir(conn, musicDir, dataDir, false); err == nil {
 			log.Printf("Scan initial terminé : %d pistes indexées", n)
 		}
+		if os.Getenv("GALAXIE_WATCH") != "0" {
+			go scanner.StartWatcher(conn, musicDir, dataDir)
+		}
 		if scanIntervalStr != "0" && scanIntervalStr != "off" {
 			if d, err := time.ParseDuration(scanIntervalStr); err == nil && d > 0 {
 				log.Printf("Scan incrémental planifié toutes les %s", d)
