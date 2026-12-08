@@ -1,3 +1,4 @@
+import { showToast } from '../ui/toast';
 import type { AuthUser } from '../types';
 import { escapeHtml } from '../utils/format';
 
@@ -12,6 +13,11 @@ export async function renderAdminUsers(
 
   const users: AuthUser[] = await fetch('/api/v1/auth/users').then(r => r.json()).catch(() => []);
   box.innerHTML = `
+    <div class="list-title" style="margin-top:20px">MAINTENANCE (ADMIN)</div>
+    <div class="theme-row">
+      <button id="btn-admin-backup" class="pill pill-light">💾 SAUVEGARDER GALAXIE.DB</button>
+      <button id="btn-admin-purge" class="pill pill-light">🧹 PURGER LE CACHE</button>
+    </div>
     <div class="list-title" style="margin-top:20px">UTILISATEURS</div>
     <div class="theme-row">
       <button id="btn-add-user" class="pill pill-light">＋ AJOUTER UN UTILISATEUR</button>
@@ -33,6 +39,22 @@ export async function renderAdminUsers(
       });
     });
     list.appendChild(row);
+  });
+
+  document.getElementById('btn-admin-backup')?.addEventListener('click', () => {
+    window.location.href = '/api/v1/admin/backup';
+    showToast('💾 Téléchargement de galaxie.db lancé');
+  });
+
+  document.getElementById('btn-admin-purge')?.addEventListener('click', async () => {
+    const res = await fetch('/api/v1/admin/purge-cache', { method: 'POST' });
+    if (!res.ok) {
+      showToast('Erreur lors de la purge du cache');
+      return;
+    }
+    const data = await res.json().catch(() => ({ removed_items: 0, freed_bytes: 0 }));
+    const mb = ((data.freed_bytes || 0) / (1024 * 1024)).toFixed(1);
+    showToast(`🧹 Cache purgé (${data.removed_items || 0} élément(s), ${mb} Mo libérés)`);
   });
 
   document.getElementById('btn-add-user')?.addEventListener('click', () => {

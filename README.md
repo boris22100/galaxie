@@ -4,6 +4,7 @@
 
 > 📋 Historique complet des versions : consulter le **[CHANGELOG.md](./CHANGELOG.md)**.
 > 🔒 Politique de sécurité et signalement de CVE : **[SECURITY.md](./SECURITY.md)**.
+> 📘 Référence complète de l'API REST : **[docs/API.md](./docs/API.md)**.
 
 ---
 
