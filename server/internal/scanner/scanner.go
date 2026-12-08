@@ -1,13 +1,13 @@
 package scanner
 
 import (
-	"crypto/md5"
 	"context"
+	"crypto/md5"
 	"database/sql"
-	"github.com/boris22100/galaxie/internal/storage"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/boris22100/galaxie/internal/storage"
 	"io"
 	"io/fs"
 	"net/http"
