@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"context"
 	"database/sql"
 	"io/fs"
 	"log"
@@ -50,6 +51,10 @@ func addWatchRecursive(w *fsnotify.Watcher, root string) int {
 // StartWatcher surveille rootDir via fsnotify et déclenche un ScanDir incrémental
 // avec un debounce de 4 secondes après chaque rafale d'événements.
 func StartWatcher(conn *sql.DB, rootDir, dataDir string) {
+	StartWatcherContext(context.Background(), conn, rootDir, dataDir)
+}
+
+func StartWatcherContext(ctx context.Context, conn *sql.DB, rootDir, dataDir string) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		log.Printf("⚠️ Watch folder désactivé (fsnotify init): %v", err)
@@ -90,6 +95,8 @@ func StartWatcher(conn *sql.DB, rootDir, dataDir string) {
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case ev, ok := <-watcher.Events:
 			if !ok {
 				return

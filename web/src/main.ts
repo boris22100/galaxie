@@ -1,3 +1,4 @@
+import { SleepController } from './audio/sleep';
 import { applyThemeScene } from './ui/theme';
 import { calcTargetVolume, calcTrackGainFactor } from './audio/replaygain';
 import { openStatsViewPanel } from './ui/stats';
@@ -111,9 +112,15 @@ let rgMode: ReplayGainMode = (() => {
 })();
 let rgPreampDb = Number(localStorage.getItem('galaxie-rg-preamp') || '0');
 
-let sleepMode: SleepMode = 'off';
-let sleepEndAt = 0;
-let sleepTickTimer: number | null = null;
+const sleepCtrl = new SleepController({
+  getActiveDeck: () => activeDeck,
+  getStandbyDeck: () => standbyDeck,
+  getQueue: () => queue,
+  getQueueIdx: () => queueIdx,
+  computeTargetVolume,
+  updateNowPlayingUI,
+  showToast,
+});
 
 const PLAYBACK_STATE_KEY = 'galaxie-playback-state-v1';
 let pendingResumePos = 0;
@@ -141,66 +148,9 @@ function savePlaybackState(force = false) {
   }
 }
 
-function formatSleepBadge(): string {
-  if (sleepMode === 'end-of-track') return ' <span class="sleep-badge" title="Minuteur de veille">☾ Fin du titre</span>';
-  if (sleepMode === 'countdown' && sleepEndAt > Date.now()) {
-    const sec = Math.max(0, Math.ceil((sleepEndAt - Date.now()) / 1000));
-    const m = Math.floor(sec / 60);
-    const s = String(sec % 60).padStart(2, '0');
-    return ` <span class="sleep-badge" title="Minuteur de veille">☾ ${m}:${s}</span>`;
-  }
-  return '';
-}
 
-function clearSleepTimer(notify = false) {
-  sleepMode = 'off';
-  sleepEndAt = 0;
-  if (sleepTickTimer) {
-    window.clearInterval(sleepTickTimer);
-    sleepTickTimer = null;
-  }
-  if (queue[queueIdx]) updateNowPlayingUI(queue[queueIdx]);
-  if (notify) showToast('Minuteur de veille désactivé');
-}
 
-function triggerSleepStop() {
-  activeDeck.pause();
-  standbyDeck.pause();
-  clearSleepTimer(false);
-  activeDeck.volume = computeTargetVolume(queue[queueIdx]);
-  showToast('☾ Minuteur de veille : lecture en pause');
-}
 
-function setSleepTimer(minutes: number | 'end-of-track' | 'off') {
-  clearSleepTimer(false);
-  if (minutes === 'off') {
-    showToast('Minuteur de veille désactivé');
-    return;
-  }
-  if (minutes === 'end-of-track') {
-    sleepMode = 'end-of-track';
-    if (queue[queueIdx]) updateNowPlayingUI(queue[queueIdx]);
-    showToast('☾ Arrêt programmé à la fin du titre');
-    return;
-  }
-  sleepMode = 'countdown';
-  sleepEndAt = Date.now() + minutes * 60 * 1000;
-  if (queue[queueIdx]) updateNowPlayingUI(queue[queueIdx]);
-  showToast(`☾ Minuteur réglé sur ${minutes} min`);
-
-  sleepTickTimer = window.setInterval(() => {
-    const remMs = sleepEndAt - Date.now();
-    if (remMs <= 0) {
-      triggerSleepStop();
-      return;
-    }
-    if (remMs <= 10000 && !activeDeck.paused) {
-      const targetVol = computeTargetVolume(queue[queueIdx]);
-      activeDeck.volume = Math.max(0.01, targetVol * (remMs / 10000));
-    }
-    if (queue[queueIdx]) updateNowPlayingUI(queue[queueIdx]);
-  }, 1000);
-}
 
 
 
@@ -299,7 +249,7 @@ function scheduleCrossfade() {
     }
     const rem = activeDeck.duration - activeDeck.currentTime;
 
-    if (sleepMode === 'end-of-track') {
+    if (sleepCtrl.mode === 'end-of-track') {
       clearGaplessTimer();
       return;
     }
@@ -321,7 +271,7 @@ function scheduleCrossfade() {
           const expectedDeck = activeDeck;
           gaplessTimer = window.setTimeout(() => {
             gaplessTimer = null;
-            if (activeDeck !== expectedDeck || activeDeck.paused || gaplessSwapped || sleepMode === 'end-of-track') return;
+            if (activeDeck !== expectedDeck || activeDeck.paused || gaplessSwapped || sleepCtrl.mode === 'end-of-track') return;
             const liveNextIdx = getNextQueueIndex();
             if (liveNextIdx < 0 || !queue[liveNextIdx]) return;
             const oldDeck = activeDeck;
@@ -938,8 +888,8 @@ function openSettingsView() {
     <div class="list-title">MINUTEUR DE VEILLE (SLEEP TIMER)</div>
     <div class="settings-section-title">MINUTEUR DE VEILLE (SLEEP TIMER)</div>
 <div class="theme-row">
-      <button class="pill ${sleepMode === 'off' ? 'pill-dark' : 'pill-light'}" data-set-sleep="off">Désactivé</button>
-      <button class="pill ${sleepMode === 'end-of-track' ? 'pill-dark' : 'pill-light'}" data-set-sleep="end-of-track">Fin du titre</button>
+      <button class="pill ${sleepCtrl.mode === 'off' ? 'pill-dark' : 'pill-light'}" data-set-sleep="off">Désactivé</button>
+      <button class="pill ${sleepCtrl.mode === 'end-of-track' ? 'pill-dark' : 'pill-light'}" data-set-sleep="end-of-track">Fin du titre</button>
       <button class="pill pill-light" data-set-sleep="15">15 min</button>
       <button class="pill pill-light" data-set-sleep="30">30 min</button>
       <button class="pill pill-light" data-set-sleep="45">45 min</button>
@@ -1284,7 +1234,7 @@ function bindDeckEvents(deck: HTMLAudioElement) {
 
   deck.addEventListener('ended', () => {
     if (deck !== activeDeck) return;
-    if (sleepMode === 'end-of-track') {
+    if (sleepCtrl.mode === 'end-of-track') {
       triggerSleepStop();
       return;
     }
@@ -1605,7 +1555,7 @@ function openQueueView() {
   header.innerHTML = `
     <button id="btn-q-shuffle" class="pill pill-light">🔀 MÉLANGER LA SUITE</button>
     <button id="btn-q-clear" class="pill pill-light">✕ VIDER</button>
-    <button id="btn-q-sleep" class="pill ${sleepMode !== 'off' ? 'pill-dark' : 'pill-light'}">☾ VEILLE</button>
+    <button id="btn-q-sleep" class="pill ${sleepCtrl.mode !== 'off' ? 'pill-dark' : 'pill-light'}">☾ VEILLE</button>
   `;
   panelBody.appendChild(header);
 
@@ -1637,8 +1587,8 @@ function openQueueView() {
   });
 
   header.querySelector('#btn-q-sleep')?.addEventListener('click', () => {
-    if (sleepMode === 'off') setSleepTimer(30);
-    else if (sleepMode === 'countdown') setSleepTimer('end-of-track');
+    if (sleepCtrl.mode === 'off') setSleepTimer(30);
+    else if (sleepCtrl.mode === 'countdown') setSleepTimer('end-of-track');
     else setSleepTimer('off');
     openQueueView();
   });
@@ -2500,4 +2450,20 @@ function computeTargetVolume(t?: Track): number {
 
 function openStatsView() {
   return openStatsViewPanel({ openPanel, panelBody, showOrbitScene, openAlbumTracks });
+}
+
+function formatSleepBadge(): string {
+  return sleepCtrl.formatBadge();
+}
+
+function clearSleepTimer(notify = false) {
+  sleepCtrl.clear(notify);
+}
+
+function triggerSleepStop() {
+  sleepCtrl.triggerStop();
+}
+
+function setSleepTimer(minutes: number | 'end-of-track' | 'off') {
+  sleepCtrl.setTimer(minutes);
 }
