@@ -4,6 +4,16 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.4] - 2026-12-08
+
+### Ajouté
+- **Tests unitaires API** : couverture des routes de navigation du catalogue (`/api/v1/globe`, `/api/v1/albums/{id}`, `/api/v1/artists`, `/api/v1/genres`, `/api/v1/years`, `/api/v1/tracks`, `/api/v1/stats`) dans `internal/api/v094_test.go`.
+
+### Modifié
+- **Architecture frontend modulaire** : extraction de `web/src/ui/queue.ts` (`openQueueViewPanel`) et `web/src/ui/search.ts` (`openSearchViewPanel`) hors de `web/src/main.ts`.
+
+---
+
 ## [0.9.3] - 2026-12-08
 
 ### Ajouté

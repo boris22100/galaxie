@@ -1,3 +1,5 @@
+import { openQueueViewPanel } from './ui/queue';
+import { openSearchViewPanel } from './ui/search';
 import { enqueueTracksWith, getNextQueueIndexFrom, playQueueWith, togglePlayPauseWith, type PlayerDeps } from './audio/player';
 import { showGlobeScene, showOrbitSceneView, type GlobeSpriteItem, type OrbitNodeItem, type OrbitSceneItem } from './engine/globe';
 import { SleepController } from './audio/sleep';
@@ -1369,209 +1371,10 @@ btnRepeat.addEventListener('click', () => {
 
 // File d'attente interactive (Lire ensuite, réordonner, supprimer, mélanger)
 
-function openQueueView() {
-  openPanel(`File d'attente (${queue.length})`);
-  const header = document.createElement('div');
-  header.className = 'theme-row';
-  header.style.margin = '0 0 10px';
-  header.innerHTML = `
-    <button id="btn-q-shuffle" class="pill pill-light">🔀 MÉLANGER LA SUITE</button>
-    <button id="btn-q-clear" class="pill pill-light">✕ VIDER</button>
-    <button id="btn-q-sleep" class="pill ${sleepCtrl.mode !== 'off' ? 'pill-dark' : 'pill-light'}">☾ VEILLE</button>
-  `;
-  panelBody.appendChild(header);
-
-  header.querySelector('#btn-q-shuffle')?.addEventListener('click', () => {
-    if (queue.length - queueIdx <= 2) return;
-    const head = queue.slice(0, queueIdx + 1);
-    const tail = queue.slice(queueIdx + 1);
-    for (let i = tail.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [tail[i], tail[j]] = [tail[j], tail[i]];
-    }
-    queue = [...head, ...tail];
-    preloadedTrackId = -1;
-    savePlaybackState(true);
-    openQueueView();
-  });
-
-  header.querySelector('#btn-q-clear')?.addEventListener('click', () => {
-    if (queueIdx >= 0 && queue[queueIdx]) {
-      queue = [queue[queueIdx]];
-      queueIdx = 0;
-    } else {
-      queue = [];
-      queueIdx = -1;
-    }
-    preloadedTrackId = -1;
-    savePlaybackState(true);
-    openQueueView();
-  });
-
-  header.querySelector('#btn-q-sleep')?.addEventListener('click', () => {
-    if (sleepCtrl.mode === 'off') setSleepTimer(30);
-    else if (sleepCtrl.mode === 'countdown') setSleepTimer('end-of-track');
-    else setSleepTimer('off');
-    openQueueView();
-  });
-
-  if (!queue.length) {
-    const empty = document.createElement('div');
-    empty.className = 'list-sub';
-    empty.textContent = "La file d'attente est vide.";
-    panelBody.appendChild(empty);
-    return;
-  }
-
-  queue.forEach((t, idx) => {
-    const row = document.createElement('div');
-    row.className = `list-row ${idx === queueIdx ? 'queue-current' : ''}`;
-    const dur = t.duration_ms ? `${Math.floor(t.duration_ms / 60000)}:${String(Math.floor((t.duration_ms % 60000) / 1000)).padStart(2, '0')}` : '';
-    const prefix = idx === queueIdx ? '▶ ' : `${idx + 1}. `;
-    row.innerHTML = `
-      <div class="list-meta">
-        <div class="list-title">${prefix}${escapeHtml(t.title)}</div>
-        <div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)} ${dur ? '· ' + dur : ''}</div>
-      </div>
-      <div class="queue-actions">
-        ${idx > 0 ? '<button class="icon-btn btn-q-up" title="Monter">↑</button>' : ''}
-        ${idx < queue.length - 1 ? '<button class="icon-btn btn-q-down" title="Descendre">↓</button>' : ''}
-        <button class="icon-btn btn-q-rm" title="Retirer de la file">✕</button>
-      </div>
-    `;
-    row.querySelector('.list-meta')!.addEventListener('click', () => {
-      playQueue(queue, idx);
-      openQueueView();
-    });
-    row.querySelector('.btn-q-up')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const copy = [...queue];
-      [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-      if (queueIdx === idx) queueIdx = idx - 1;
-      else if (queueIdx === idx - 1) queueIdx = idx;
-      queue = copy;
-      preloadedTrackId = -1;
-      savePlaybackState(true);
-      openQueueView();
-    });
-    row.querySelector('.btn-q-down')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const copy = [...queue];
-      [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-      if (queueIdx === idx) queueIdx = idx + 1;
-      else if (queueIdx === idx + 1) queueIdx = idx;
-      queue = copy;
-      preloadedTrackId = -1;
-      savePlaybackState(true);
-      openQueueView();
-    });
-    row.querySelector('.btn-q-rm')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const copy = [...queue];
-      copy.splice(idx, 1);
-      if (!copy.length) {
-        queue = [];
-        queueIdx = -1;
-        activeDeck.pause();
-      } else if (idx < queueIdx) {
-        queue = copy;
-        queueIdx--;
-      } else if (idx === queueIdx) {
-        queue = copy;
-        queueIdx = Math.min(queueIdx, queue.length - 1);
-        playQueue(queue, queueIdx);
-      } else {
-        queue = copy;
-      }
-      preloadedTrackId = -1;
-      savePlaybackState(true);
-      openQueueView();
-    });
-    panelBody.appendChild(row);
-  });
-}
 
 btnQueue.addEventListener('click', openQueueView);
 
 // Recherche instantanée
-function openSearchView() {
-  openPanel('Rechercher');
-  panelBody.innerHTML = `
-    <input id="search-input" class="search-input" type="search" placeholder="Artiste, album ou titre..." autofocus />
-    <div id="search-filters" class="filter-pills">
-      <button class="pill pill-dark" data-sfilter="all">Tout</button>
-      <button class="pill pill-light" data-sfilter="hires">Hi-Res</button>
-      <button class="pill pill-light" data-sfilter="flac">FLAC</button>
-      <button class="pill pill-light" data-sfilter="opus">OPUS</button>
-      <button class="pill pill-light" data-sfilter="mp3">MP3</button>
-    </div>
-    <div id="search-results"></div>
-  `;
-  const input = document.getElementById('search-input') as HTMLInputElement;
-  const results = document.getElementById('search-results')!;
-  let activeFilter = 'all';
-  let lastData: { albums?: Album[]; tracks?: Track[] } = {};
-  let timer: number | undefined;
-
-  const renderFiltered = () => {
-    results.innerHTML = '';
-    const rawTracks: Track[] = lastData.tracks || [];
-    const filteredTracks = rawTracks.filter(t => {
-      if (activeFilter === 'all') return true;
-      if (activeFilter === 'hires') return Boolean((t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000));
-      return (t.format || '').toLowerCase() === activeFilter;
-    });
-
-    if (activeFilter === 'all' && lastData.albums?.length) {
-      results.innerHTML += '<div class="search-section">ALBUMS</div>';
-      lastData.albums.forEach((al: Album) => {
-        const row = document.createElement('div');
-        row.className = 'list-row';
-        row.innerHTML = `<div class="list-title">${escapeHtml(al.title)}</div><div class="list-sub">${escapeHtml(al.artist)}${al.year ? ' · ' + al.year : ''}</div>`;
-        row.addEventListener('click', () => openAlbumTracks(al.id));
-        results.appendChild(row);
-      });
-    }
-
-    if (filteredTracks.length) {
-      results.innerHTML += `<div class="search-section">TITRES (${filteredTracks.length})</div>`;
-      filteredTracks.forEach((t: Track, idx: number) => {
-        const row = document.createElement('div');
-        row.className = 'list-row';
-        row.innerHTML = `<div class="list-meta"><div class="list-title">${escapeHtml(t.title)}</div><div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)} · ${(t.format || '').toUpperCase()}</div></div>`;
-        row.addEventListener('click', () => playQueue(filteredTracks, idx));
-        results.appendChild(row);
-      });
-    }
-
-    if (!(activeFilter === 'all' && lastData.albums?.length) && !filteredTracks.length) {
-      results.innerHTML = '<div class="list-sub">Aucun résultat pour ce filtre.</div>';
-    }
-  };
-
-  panelBody.querySelectorAll('[data-sfilter]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      activeFilter = (btn as HTMLElement).dataset.sfilter || 'all';
-      panelBody.querySelectorAll('[data-sfilter]').forEach(b => {
-        const isSel = (b as HTMLElement).dataset.sfilter === activeFilter;
-        b.classList.toggle('pill-dark', isSel);
-        b.classList.toggle('pill-light', !isSel);
-      });
-      renderFiltered();
-    });
-  });
-
-  input.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(async () => {
-      const q = input.value.trim();
-      if (!q) { lastData = {}; results.innerHTML = ''; return; }
-      lastData = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`).then(r => r.json());
-      renderFiltered();
-    }, 180);
-  });
-  setTimeout(() => input.focus(), 50);
-}
 
 btnSearchOpen.addEventListener('click', openSearchView);
 drawer.querySelector('[data-nav="search"]')?.addEventListener('click', openSearchView);
@@ -2365,4 +2168,32 @@ async function togglePlayPause() {
 
 function enqueueTracks(tracks: Track[], where: 'next' | 'end') {
   enqueueTracksWith(playerDeps(), tracks, where);
+}
+
+function openQueueView() {
+  openQueueViewPanel({
+    openPanel,
+    panelBody,
+    getQueue: () => queue,
+    setQueue: (tracks: Track[]) => { queue = tracks; },
+    getQueueIdx: () => queueIdx,
+    setQueueIdx: (idx: number) => { queueIdx = idx; },
+    getSleepMode: () => sleepCtrl.mode,
+    setSleepTimer,
+    setPreloadedTrackId: (id: number) => { preloadedTrackId = id; },
+    getActiveDeck: () => activeDeck,
+    playQueue,
+    savePlaybackState,
+    escapeHtml,
+  });
+}
+
+function openSearchView() {
+  openSearchViewPanel({
+    openPanel,
+    panelBody,
+    openAlbumTracks,
+    playQueue,
+    escapeHtml,
+  });
 }
