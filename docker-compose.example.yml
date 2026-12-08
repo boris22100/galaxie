@@ -9,6 +9,22 @@ services:
       - GALAXIE_PORT=8010
       - GALAXIE_DATA_DIR=/data
       - GALAXIE_MUSIC_DIR=/music
+      - GALAXIE_SCAN_INTERVAL=1h
+      - GALAXIE_WATCH=1
+      # --- Stockage S3 compatible (optionnel, remplace le scan local si GALAXIE_STORAGE=s3) ---
+      # - GALAXIE_STORAGE=s3
+      # - GALAXIE_S3_ENDPOINT=s3.fr-par.scw.cloud
+      # - GALAXIE_S3_BUCKET=galaxie-music
+      # - GALAXIE_S3_ACCESS_KEY=
+      # - GALAXIE_S3_SECRET_KEY=
+      # - GALAXIE_S3_REGION=fr-par
+      # - GALAXIE_S3_PREFIX=
+      # - GALAXIE_S3_USE_SSL=true
     volumes:
       - ./data:/data
       - ./music:/music:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8010/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
