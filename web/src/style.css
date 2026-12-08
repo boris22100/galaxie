@@ -38,15 +38,15 @@
   --star-active: #34d399;
 }
 [data-theme="clever"] {
-  --bg: #f8f9fa;
-  --fg: #181a1f;
-  --fg-muted: #5f6672;
-  --surface: rgba(255, 255, 255, 0.96);
-  --border: rgba(24, 26, 31, 0.12);
-  --pill-light: #eef1f5;
+  --bg: #14171d;
+  --fg: #eef1f5;
+  --fg-muted: #9aa3b2;
+  --surface: rgba(24, 28, 36, 0.96);
+  --border: rgba(238, 241, 245, 0.14);
+  --pill-light: #232834;
   --pill-dark: #e5534b;
   --pill-dark-fg: #ffffff;
-  --accent: #2563eb;
+  --accent: #3b82f6;
 }
 
 
