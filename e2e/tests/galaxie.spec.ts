@@ -31,19 +31,19 @@ test.describe('Galaxie E2E', () => {
     }
 
     await page.goto('/');
-    // Si l'écran de connexion est affiché, se connecter
-    const userInput = page.locator('#auth-username, input[name="username"]').first();
-    if (await userInput.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await userInput.fill(ADMIN_USER);
-      await page.locator('#auth-password, input[name="password"]').first().fill(ADMIN_PASS);
-      await page.locator('button[type="submit"]').first().click();
-    }
 
-    await expect(page.locator('#btn-search-open, [data-nav="search"]').first()).toBeVisible({ timeout: 10_000 });
+    // Attendre explicitement l'overlay de connexion, puis se connecter
+    await expect(page.locator('#auth-overlay')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#auth-user').fill(ADMIN_USER);
+    await page.locator('#auth-pass').fill(ADMIN_PASS);
+    await page.locator('#auth-submit').click();
 
-    // Ouvrir la recherche
-    await page.keyboard.press('/');
-    await expect(page.locator('#search-input')).toBeVisible();
+    // Attendre que l'overlay disparaisse (session authentifiée)
+    await expect(page.locator('#auth-overlay')).toBeHidden({ timeout: 10_000 });
+
+    // Ouvrir la recherche via le bouton dédié
+    await page.locator('#btn-search-open').click();
+    await expect(page.locator('#search-input')).toBeVisible({ timeout: 5_000 });
 
     // Créer une playlist via la session authentifiée du navigateur
     const plCreate = await page.evaluate(async () => {
@@ -52,14 +52,15 @@ test.describe('Galaxie E2E', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: 'E2E Roadtrip' }),
       });
-      return { ok: r.ok, data: await r.json() };
+      return { ok: r.ok, status: r.status, data: await r.json().catch(() => null) };
     });
-    expect(plCreate.ok).toBeTruthy();
+    expect(plCreate.ok, `POST /api/v1/playlists failed (${plCreate.status})`).toBeTruthy();
     expect(plCreate.data.name).toBe('E2E Roadtrip');
 
     // Recharger la page : la session cookie HttpOnly doit persister
     await page.reload();
-    await expect(page.locator('#btn-search-open, [data-nav="search"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#btn-search-open')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#auth-overlay')).toBeHidden({ timeout: 5_000 });
   });
 
   test('3. Public share invalid token returns 404', async ({ request }) => {

@@ -49,7 +49,7 @@ jobs:
         run: |
           test -z "$(gofmt -l .)"
           go mod verify
-          cp -r ../web/dist ./web/dist
+          rm -rf ./web/dist && cp -r ../web/dist ./web/dist
           go vet ./...
           go test -v ./...
 
@@ -64,7 +64,7 @@ jobs:
   e2e:
     name: Tests E2E (Playwright)
     needs: security-and-test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -88,7 +88,7 @@ jobs:
       - name: Build & Start Ephemeral Galaxie Server
         working-directory: server
         run: |
-          cp -r ../web/dist ./web/dist
+          rm -rf ./web/dist && cp -r ../web/dist ./web/dist
           go build -o /tmp/galaxie-e2e ./cmd/galaxie
           mkdir -p /tmp/galaxie-data /tmp/galaxie-music
           GALAXIE_PORT=8010 GALAXIE_DATA_DIR=/tmp/galaxie-data GALAXIE_MUSIC_DIR=/tmp/galaxie-music GALAXIE_WATCH=0 /tmp/galaxie-e2e > /tmp/galaxie-e2e.log 2>&1 &
