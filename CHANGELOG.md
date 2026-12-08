@@ -4,6 +4,18 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.6] - 2026-12-08
+
+### Base de données & Migrations
+- **Migrations versionnées (`PRAGMA user_version`)** : remplacement des `ALTER TABLE` silencieux par un moteur de migrations numérotées et transactionnelles (`server/internal/db/db.go`).
+- **Nettoyage du schéma legacy** : suppression des colonnes obsolètes `tracks.is_favorite`, `tracks.play_count` et `tracks.last_played_at` (remplacées par `user_favorites` et `user_plays`) via la migration v2, avec préservation des données existantes.
+- **Tests d'upgrade SQLite** : ajout de `TestUpgradeFromLegacy095` validant la migration d'une base `0.9.5` vers le schéma v2.
+
+### Ajouté
+- **Tests E2E Playwright (`e2e/`)** : suite end-to-end couvrant `/healthz`, assets PWA/offline, authentification + persistance de session, recherche, playlists et partages publics.
+
+---
+
 ## [0.9.5] - 2026-12-08
 
 ### Sécurité & Durcissement

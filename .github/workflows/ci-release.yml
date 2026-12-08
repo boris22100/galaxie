@@ -61,9 +61,55 @@ jobs:
           severity: "CRITICAL,HIGH"
           exit-code: "1"
 
+  e2e:
+    name: Tests E2E (Playwright)
+    needs: security-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build Frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "server/go.sum"
+
+      - name: Build & Start Ephemeral Galaxie Server
+        working-directory: server
+        run: |
+          cp -r ../web/dist ./web/dist
+          go build -o /tmp/galaxie-e2e ./cmd/galaxie
+          mkdir -p /tmp/galaxie-data /tmp/galaxie-music
+          GALAXIE_PORT=8010 GALAXIE_DATA_DIR=/tmp/galaxie-data GALAXIE_MUSIC_DIR=/tmp/galaxie-music GALAXIE_WATCH=0 /tmp/galaxie-e2e > /tmp/galaxie-e2e.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS [http://127.0.0.1:8010/healthz](http://127.0.0.1:8010/healthz) >/dev/null 2>&1; then
+              echo "Galaxie prêt"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run Playwright E2E
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          GALAXIE_BASE_URL=[http://127.0.0.1:8010](http://127.0.0.1:8010) npx playwright test
+
   docker:
     name: Build & Push Docker (amd64 / arm64)
-    needs: security-and-test
+    needs: [security-and-test, e2e]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
