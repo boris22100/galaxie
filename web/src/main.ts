@@ -1,3 +1,4 @@
+import { showGlobeScene, showOrbitSceneView, type GlobeSpriteItem, type OrbitNodeItem, type OrbitSceneItem } from './engine/globe';
 import { SleepController } from './audio/sleep';
 import { applyThemeScene } from './ui/theme';
 import { calcTargetVolume, calcTrackGainFactor } from './audio/replaygain';
@@ -330,86 +331,8 @@ applyTheme(localStorage.getItem('galaxie-theme') || 'bowiz');
 
 
 // --- Mode 1 : Globe d'albums ---
-async function showGlobe() {
-  mode = 'globe';
-  panel.classList.add('hidden');
-  drawer.classList.add('hidden');
-  orbitGroup.clear();
-  orbitNodes = [];
-  globeGroup.visible = true;
-  brandTitle.textContent = 'Galaxie';
-  statusLabel.textContent = 'TON UNIVERS MUSICAL';
-
-  const albums: Album[] = await fetch('/api/v1/globe').then(r => r.json()).catch(() => []);
-  globeGroup.clear();
-  globeSprites = [];
-
-  const N = albums.length;
-  const radius = 4.6;
-  const phi = Math.PI * (3 - Math.sqrt(5));
-
-  albums.forEach((album, i) => {
-    const y = 1 - (i / Math.max(N - 1, 1)) * 2;
-    const r = Math.sqrt(Math.max(0, 1 - y * y));
-    const theta = phi * i;
-
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: getCoverTexture(album, i), alphaMap: circleAlphaMap, transparent: true }));
-    sprite.position.set(Math.cos(theta) * r * radius, y * radius, Math.sin(theta) * r * radius);
-    sprite.scale.set(1.45, 1.45, 1);
-    sprite.userData = { album };
-    globeGroup.add(sprite);
-    globeSprites.push({ sprite, album });
-  });
-
-  camera.position.set(0, 0, 14);
-  controls.update();
-}
 
 // --- Mode 2 : Système Solaire ---
-function showOrbitScene(centerLabel: string, subLabel: string, items: { title: string; sub: string; coverHash?: string; onClick: () => void }[], centerImageHash?: string) {
-  mode = 'orbit';
-  panel.classList.add('hidden');
-  drawer.classList.add('hidden');
-  globeGroup.visible = false;
-  orbitGroup.clear();
-  orbitNodes = [];
-
-  brandTitle.textContent = centerLabel.toUpperCase();
-  statusLabel.textContent = subLabel.toUpperCase();
-
-  const centerTex = centerImageHash
-    ? Object.assign(texLoader.load(mediaUrl(`/api/v1/covers/${centerImageHash}`)), { colorSpace: THREE.SRGBColorSpace })
-    : fallbackTexture(centerLabel, `${items.length} éléments`, '#102e39');
-  const centerSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: centerTex, alphaMap: circleAlphaMap, transparent: true }));
-  centerSprite.scale.set(2.0, 2.0, 1);
-  orbitGroup.add(centerSprite);
-
-  const ringColor = document.documentElement.getAttribute('data-theme') === 'light' ? 0xd0d0d0 : 0x1d4452;
-
-  items.forEach((item, i) => {
-    const orbitRadius = 2.4 + i * 0.85;
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(orbitRadius - 0.015, orbitRadius + 0.015, 96),
-      new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide })
-    );
-    ring.rotation.x = Math.PI / 2.6;
-    orbitGroup.add(ring);
-
-    const tex = item.coverHash
-      ? Object.assign(texLoader.load(mediaUrl(`/api/v1/covers/${item.coverHash}`)), { colorSpace: THREE.SRGBColorSpace })
-      : fallbackTexture(item.title, item.sub, '#2dd4bf');
-
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaMap: circleAlphaMap, transparent: true }));
-    sprite.scale.set(1.15, 1.15, 1);
-    orbitGroup.add(sprite);
-
-    const angle = (i * Math.PI * 2) / Math.max(items.length, 1);
-    orbitNodes.push({ obj: sprite, radius: orbitRadius, angle, speed: 0.003 + (items.length - i) * 0.0005, onClick: item.onClick });
-  });
-
-  camera.position.set(0, 4.5, 13);
-  controls.update();
-}
 
 // --- Panneaux Listes ---
 function openPanel(title: string) {
@@ -2466,4 +2389,35 @@ function triggerSleepStop() {
 
 function setSleepTimer(minutes: number | 'end-of-track' | 'off') {
   sleepCtrl.setTimer(minutes);
+}
+
+function globeDeps() {
+  return {
+    setMode: (m: 'globe' | 'orbit') => { mode = m; },
+    panel,
+    drawer,
+    brandTitle,
+    statusLabel,
+    globeGroup,
+    orbitGroup,
+    setGlobeSprites: (sprites: GlobeSpriteItem[]) => { globeSprites = sprites; },
+    pushGlobeSprite: (item: GlobeSpriteItem) => { globeSprites.push(item); },
+    setOrbitNodes: (nodes: OrbitNodeItem[]) => { orbitNodes = nodes; },
+    pushOrbitNode: (node: OrbitNodeItem) => { orbitNodes.push(node); },
+    getCoverTexture,
+    circleAlphaMap,
+    texLoader,
+    mediaUrl,
+    fallbackTexture,
+    camera,
+    controls,
+  };
+}
+
+function showGlobe() {
+  return showGlobeScene(globeDeps());
+}
+
+function showOrbitScene(centerLabel: string, subLabel: string, items: OrbitSceneItem[], centerImageHash?: string) {
+  return showOrbitSceneView(globeDeps(), centerLabel, subLabel, items, centerImageHash);
 }

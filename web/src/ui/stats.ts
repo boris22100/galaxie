@@ -1,7 +1,7 @@
 import type { Album } from '../types';
 import { escapeHtml, formatListeningDuration } from '../utils/format';
 
-export interface OrbitItem {
+export interface StatsOrbitItem {
   title: string;
   sub: string;
   coverHash?: string;
@@ -11,7 +11,7 @@ export interface OrbitItem {
 export interface StatsViewDeps {
   openPanel: (title: string) => void;
   panelBody: HTMLElement;
-  showOrbitScene: (centerLabel: string, subLabel: string, items: OrbitItem[], centerImageHash?: string) => void;
+  showOrbitScene: (centerLabel: string, subLabel: string, items: StatsOrbitItem[], centerImageHash?: string) => void;
   openAlbumTracks: (albumId: number) => Promise<void> | void;
 }
 

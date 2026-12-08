@@ -4,6 +4,17 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.2] - 2026-12-08
+
+### Ajouté
+- **Tests unitaires** : couverture du watcher (`internal/scanner/watcher_test.go`) et du cycle playlists + helpers cache de transcodage (`internal/api/v092_test.go`).
+
+### Modifié
+- **Architecture frontend modulaire** : extraction de `audio/sleep.ts` (`SleepController`) et `engine/globe.ts` (`showGlobeScene`, `showOrbitSceneView`) hors de `web/src/main.ts`.
+- **Docker Compose exemple** : documentation de `GALAXIE_WATCH`, des variables S3 commentées (`GALAXIE_STORAGE`, `GALAXIE_S3_*`) et du `healthcheck` sur `/healthz`.
+
+---
+
 ## [0.9.1] - 2026-12-08
 
 ### Sécurité
