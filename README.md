@@ -1,4 +1,4 @@
-# 🪐 Galaxie
+# <img src="./assets/icon.svg" alt="Galaxie" width="28" height="28" /> Galaxie
 
 **Galaxie** est une plateforme de streaming musical auto-hébergée, légère et souveraine, combinant une interface Web/PWA 3D (Three.js), des clients Desktop natifs (Linux/Windows via Tauri v2) et une application Android.
 
