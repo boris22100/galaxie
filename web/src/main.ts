@@ -1,20 +1,47 @@
+import { closeModal, modalActions, modalBody, modalOverlay, modalTitle, openConfirmModal } from './ui/modals';
+import { applyEqGains, audioCtx, ensureAudioGraph, eqGains, hasActiveEq, initEqualizer, openEqualizerView } from './audio/equalizer';
+import { createCircleAlphaMap, fallbackTexture, getCoverTexture, texLoader } from './engine/textures';
+import { renderScrobbleSettings } from './ui/scrobble';
+import { renderUserSessions as renderUserSessionsView } from './ui/sessions';
+import { renderAdminUsers as renderAdminUsersView } from './admin/users';
+import { showToast } from './ui/toast';
+import { createAndCopyShare, loadSettingsShares } from './ui/shares';
+import { notifyNativeTrack, syncAndroidMedia } from './native';
+import {
+  OFFLINE_AUDIO_CACHE,
+  OFFLINE_META_KEY,
+  OFFLINE_QUALITY_KEY,
+  SYNC_QUEUE_KEY,
+  cacheTracksOffline,
+  enqueueSyncAction,
+  flushSyncQueue,
+  getOfflineQuality,
+  getOfflineTracksMap,
+  getSyncQueue,
+  isTrackCachedOffline,
+  recordTrackPlay,
+  removeTracksOffline,
+  saveOfflineTracksMap,
+  saveSyncQueue,
+  updateNetworkBadge,
+} from './audio/offline';
+import type { Album, AuthUser, LyricLine, PendingSyncAction, Playlist, ReplayGainMode, SleepMode, Track } from './types';
+import {
+  describeUserAgent,
+  escapeHtml,
+  fallbackDataUrl,
+  fmtSecClock,
+  formatAudioSpecs,
+  formatLastSeen,
+  formatListeningDuration,
+  parseLrc,
+} from './utils/format';
 import { isNativeApp, getServerUrl, setServerUrl, setAuthToken, clearAuthToken, mediaUrl } from './remote';
-function escapeHtml(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-interface Album { id: number; artist_id: number; title: string; artist: string; year?: number; genre: string; cover_hash: string; artist_image_hash?: string; }
-interface Track { id: number; album_id: number; title: string; artist: string; album: string; cover_hash: string; track_num: number; disc_num?: number; duration_ms: number; format: string; sample_rate?: number; bit_depth?: number; replaygain_db?: number; replaygain_album_db?: number; is_favorite: boolean; }
-interface Playlist { id: number; name: string; track_count: number; }
 
 const container = document.getElementById('canvas-container')!;
 const statusLabel = document.getElementById('status-label')!;
@@ -26,6 +53,7 @@ const drawer = document.getElementById('drawer')!;
 const panel = document.getElementById('panel')!;
 const panelTitle = document.getElementById('panel-title')!;
 const panelBody = document.getElementById('panel-body')!;
+initEqualizer({ getDecks: () => [deckA, deckB], openPanel, panelBody });
 
 // Lecteur bas
 const playerBar = document.getElementById('player-bar')!;
@@ -38,13 +66,6 @@ playerTimeReadout.className = 'player-time-readout';
 playerTimeReadout.textContent = '0:00 / -0:00';
 nowPlayingArtist.insertAdjacentElement('afterend', playerTimeReadout);
 
-function fmtSecClock(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '0:00';
-  const total = Math.floor(sec);
-  const m = Math.floor(total / 60);
-  const s = String(total % 60).padStart(2, '0');
-  return `${m}:${s}`;
-}
 
 function refreshTimeReadout() {
   const cur = getEffectiveTime();
@@ -80,7 +101,6 @@ function clearGaplessTimer() {
   }
   gaplessScheduledForId = -1;
 }
-type ReplayGainMode = 'off' | 'track' | 'album';
 let rgMode: ReplayGainMode = (() => {
   const saved = localStorage.getItem('galaxie-rg-mode');
   if (saved === 'off' || saved === 'track' || saved === 'album') return saved;
@@ -88,7 +108,6 @@ let rgMode: ReplayGainMode = (() => {
 })();
 let rgPreampDb = Number(localStorage.getItem('galaxie-rg-preamp') || '0');
 
-type SleepMode = 'off' | 'end-of-track' | 'countdown';
 let sleepMode: SleepMode = 'off';
 let sleepEndAt = 0;
 let sleepTickTimer: number | null = null;
@@ -97,20 +116,6 @@ const PLAYBACK_STATE_KEY = 'galaxie-playback-state-v1';
 let pendingResumePos = 0;
 let lastStateSaveMs = 0;
 
-let toastHideTimer: number | null = null;
-function showToast(msg: string) {
-  let el = document.getElementById('galaxie-toast');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'galaxie-toast';
-    el.className = 'galaxie-toast';
-    document.body.appendChild(el);
-  }
-  el.textContent = msg;
-  el.classList.add('show');
-  if (toastHideTimer) window.clearTimeout(toastHideTimer);
-  toastHideTimer = window.setTimeout(() => el?.classList.remove('show'), 2200);
-}
 
 function savePlaybackState(force = false) {
   const now = Date.now();
@@ -194,167 +199,6 @@ function setSleepTimer(minutes: number | 'end-of-track' | 'off') {
   }, 1000);
 }
 
-const OFFLINE_AUDIO_CACHE = 'galaxie-offline-audio-v1';
-const OFFLINE_META_KEY = 'galaxie-offline-tracks';
-
-function getOfflineTracksMap(): Record<string, Track> {
-  try {
-    return JSON.parse(localStorage.getItem(OFFLINE_META_KEY) || '{}');
-  } catch {
-    return {};
-  }
-}
-
-function saveOfflineTracksMap(map: Record<string, Track>) {
-  localStorage.setItem(OFFLINE_META_KEY, JSON.stringify(map));
-}
-
-function isTrackCachedOffline(trackId: number): boolean {
-  return Boolean(getOfflineTracksMap()[String(trackId)]);
-}
-
-const OFFLINE_QUALITY_KEY = 'galaxie-offline-quality';
-const SYNC_QUEUE_KEY = 'galaxie-sync-queue-v1';
-
-interface PendingSyncAction {
-  type: 'play' | 'favorite';
-  trackId: number;
-  ts: number;
-}
-
-function getOfflineQuality(): string {
-  return localStorage.getItem(OFFLINE_QUALITY_KEY) || 'original';
-}
-
-function getSyncQueue(): PendingSyncAction[] {
-  try {
-    return JSON.parse(localStorage.getItem(SYNC_QUEUE_KEY) || '[]');
-  } catch {
-    return [];
-  }
-}
-
-function saveSyncQueue(items: PendingSyncAction[]) {
-  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(items));
-}
-
-function enqueueSyncAction(type: 'play' | 'favorite', trackId: number) {
-  const items = getSyncQueue();
-  if (type === 'favorite') {
-    const idx = items.findIndex(x => x.type === 'favorite' && x.trackId === trackId);
-    if (idx >= 0) {
-      items.splice(idx, 1);
-      saveSyncQueue(items);
-      return;
-    }
-  }
-  items.push({ type, trackId, ts: Date.now() });
-  saveSyncQueue(items);
-}
-
-async function flushSyncQueue(showFeedback = true) {
-  if (!navigator.onLine) return;
-  const items = getSyncQueue();
-  if (!items.length) return;
-  const remaining: PendingSyncAction[] = [];
-  let synced = 0;
-
-  for (const item of items) {
-    try {
-      const endpoint = item.type === 'play'
-        ? `/api/v1/tracks/${item.trackId}/play`
-        : `/api/v1/tracks/${item.trackId}/favorite`;
-      const res = await fetch(endpoint, { method: 'POST' });
-      if (res.ok) synced++;
-      else remaining.push(item);
-    } catch {
-      remaining.push(item);
-    }
-  }
-  saveSyncQueue(remaining);
-  if (synced > 0 && showFeedback) {
-    showToast(`✓ ${synced} action(s) hors-ligne synchronisée(s)`);
-  }
-}
-
-function recordTrackPlay(trackId: number) {
-  if (!navigator.onLine) {
-    enqueueSyncAction('play', trackId);
-    return;
-  }
-  fetch(`/api/v1/tracks/${trackId}/play`, { method: 'POST' })
-    .then(r => { if (!r.ok) enqueueSyncAction('play', trackId); })
-    .catch(() => enqueueSyncAction('play', trackId));
-}
-
-const offlineBadgeEl = document.getElementById('offline-badge');
-function updateNetworkBadge() {
-  const isOffline = !navigator.onLine;
-  offlineBadgeEl?.classList.toggle('hidden', !isOffline);
-  if (!isOffline) {
-    flushSyncQueue(true);
-  }
-}
-window.addEventListener('online', () => {
-  updateNetworkBadge();
-  showToast('Connexion rétablie');
-});
-window.addEventListener('offline', () => {
-  updateNetworkBadge();
-  showToast('Mode hors-ligne actif');
-});
-updateNetworkBadge();
-
-async function cacheTracksOffline(tracks: Track[], onProgress?: (done: number, total: number) => void) {
-  if (!('caches' in window) || !tracks.length) return;
-  const audioCache = await caches.open(OFFLINE_AUDIO_CACHE);
-  const coverCache = await caches.open('galaxie-covers-v1');
-  const map = getOfflineTracksMap();
-  const offlineQ = getOfflineQuality();
-  let done = 0;
-
-  for (const t of tracks) {
-    try {
-      const canonicalUrl = mediaUrl(`/api/v1/stream/${t.id}`);
-      const dlParams = new URLSearchParams({ dl: '1' });
-      if (offlineQ !== 'original') {
-        dlParams.set('format', 'opus');
-        dlParams.set('bitrate', offlineQ);
-      }
-      const downloadUrl = mediaUrl(`/api/v1/stream/${t.id}?${dlParams.toString()}`);
-      const res = await fetch(downloadUrl);
-      if (res.ok) {
-        await audioCache.put(new Request(canonicalUrl), res.clone());
-        map[String(t.id)] = t;
-      }
-      if (t.cover_hash) {
-        const cUrl = mediaUrl(`/api/v1/covers/${t.cover_hash}`);
-        const cHit = await coverCache.match(cUrl);
-        if (!cHit) {
-          const cRes = await fetch(cUrl);
-          if (cRes.ok) await coverCache.put(new Request(cUrl), cRes.clone());
-        }
-      }
-    } catch {
-      // Ignorer les échecs individuels
-    }
-    done++;
-    onProgress?.(done, tracks.length);
-  }
-  saveOfflineTracksMap(map);
-}
-
-async function removeTracksOffline(trackIds: number[]) {
-  if (!('caches' in window)) return;
-  const audioCache = await caches.open(OFFLINE_AUDIO_CACHE);
-  const map = getOfflineTracksMap();
-  for (const id of trackIds) {
-    const streamUrl = mediaUrl(`/api/v1/stream/${id}`);
-    await audioCache.delete(new Request(streamUrl));
-    delete map[String(id)];
-  }
-  saveOfflineTracksMap(map);
-}
 
 function getTrackGainFactor(t?: Track): number {
   if (rgMode === 'off' || !t) return 1;
@@ -394,21 +238,8 @@ const orbitGroup = new THREE.Group();
 scene.add(globeGroup);
 scene.add(orbitGroup);
 
-const texLoader = new THREE.TextureLoader();
 
 // Masque circulaire lissé pour transformer les pochettes carrées en ronds
-function createCircleAlphaMap(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.beginPath();
-  ctx.arc(128, 128, 122, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  return new THREE.CanvasTexture(c);
-}
 const circleAlphaMap = createCircleAlphaMap();
 let mode: 'globe' | 'orbit' = 'globe';
 let globeSprites: { sprite: THREE.Sprite; album: Album }[] = [];
@@ -562,52 +393,8 @@ function applyTheme(theme: string) {
 applyTheme(localStorage.getItem('galaxie-theme') || 'bowiz');
 
 // --- Textures Pochettes ---
-function fallbackDataUrl(title: string, sub: string, bg = '#133542'): string {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#e6f4f1';
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText(title.slice(0, 16), 128, 114);
-  ctx.font = '14px monospace';
-  ctx.fillStyle = 'rgba(230,244,241,0.82)';
-  ctx.fillText(sub.slice(0, 20), 128, 146);
-  return c.toDataURL();
-}
 
-function fallbackTexture(title: string, sub: string, bg = '#133542'): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 20px monospace';
-  ctx.fillText(title.slice(0, 16), 128, 114);
-  ctx.font = '14px monospace';
-  ctx.fillStyle = 'rgba(255,255,255,0.82)';
-  ctx.fillText(sub.slice(0, 20), 128, 146);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 
-function getCoverTexture(album: Album, idx: number): THREE.Texture {
-  const palette = ['#133542', '#1d4452', '#0f766e', '#115e59', '#1e3a5f', '#155e75'];
-  const hash = album.cover_hash || album.artist_image_hash;
-  if (hash) {
-    const tex = texLoader.load(mediaUrl(`/api/v1/covers/${hash}`));
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-  return fallbackTexture(album.title, album.artist, palette[idx % palette.length]);
-}
 
 // --- Mode 1 : Globe d'albums ---
 async function showGlobe() {
@@ -865,19 +652,6 @@ async function toggleFavorite(track: Track) {
 }
 
 
-function formatAudioSpecs(t: Track): string {
-  const parts: string[] = [];
-  if (t.format) parts.push(t.format.toUpperCase());
-  if (t.bit_depth && t.bit_depth >= 16) parts.push(`${t.bit_depth}-bit`);
-  if (t.sample_rate && t.sample_rate > 0) {
-    const khz = t.sample_rate % 1000 === 0 ? `${t.sample_rate / 1000} kHz` : `${(t.sample_rate / 1000).toFixed(1)} kHz`;
-    parts.push(khz);
-  }
-  const isHiRes = Boolean((t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000));
-  const label = parts.join(' · ');
-  if (!label) return '';
-  return isHiRes ? `<span class="hires-badge">HI-RES</span> ${label}` : label;
-}
 
 function syncPlayerFavUI(isFav: boolean) {
   btnPlayerFav.innerHTML = isFav ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
@@ -1128,12 +902,6 @@ async function openSmartPlaylistsView() {
   });
 }
 
-function formatListeningDuration(ms: number): string {
-  const totalMin = Math.floor((ms || 0) / 60000);
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`;
-}
 
 async function openStatsView() {
   const s = await fetch('/api/v1/stats').then(r => r.json());
@@ -2138,7 +1906,6 @@ window.addEventListener('keydown', (e) => {
 });
 
 // --- Phase 4 : Authentification & Gestion des utilisateurs ---
-interface AuthUser { id: number; username: string; role: string; }
 let currentUser: AuthUser | null = null;
 let authSetupMode = false;
 
@@ -2257,68 +2024,12 @@ btnLogout.addEventListener('click', async () => {
   bootAuth();
 });
 
-async function renderAdminUsers() {
-  const box = document.getElementById('admin-users-section');
-  if (!box || currentUser?.role !== 'admin') return;
-
-  const users: AuthUser[] = await fetch('/api/v1/auth/users').then(r => r.json()).catch(() => []);
-  box.innerHTML = `
-    <div class="list-title" style="margin-top:20px">UTILISATEURS</div>
-    <div class="theme-row">
-      <button id="btn-add-user" class="pill pill-light">＋ AJOUTER UN UTILISATEUR</button>
-    </div>
-    <div id="users-list" style="display:flex;flex-direction:column;gap:6px"></div>
-  `;
-
-  const list = document.getElementById('users-list')!;
-  users.forEach(u => {
-    const row = document.createElement('div');
-    row.className = 'list-row';
-    const delBtn = u.id !== currentUser?.id ? `<button class="icon-btn" data-del-uid="${u.id}" title="Supprimer">✕</button>` : '';
-    row.innerHTML = `<div class="list-title">${escapeHtml(u.username)} <span class="list-sub">(${u.role})</span></div>${delBtn}`;
-    row.querySelector('[data-del-uid]')?.addEventListener('click', async () => {
-      openConfirmModal(`Supprimer l'utilisateur "${u.username}" ?`, async () => {
-        await fetch(`/api/v1/auth/users/${u.id}`, { method: 'DELETE' });
-        renderUserSessions();
-  renderAdminUsers();
-      });
-    });
-    list.appendChild(row);
-  });
-
-  document.getElementById('btn-add-user')?.addEventListener('click', () => {
-    openCreateUserModal();
-  });
-}
 
 // --- v0.2.0 : Modales intégrées au thème ---
-const modalOverlay = document.getElementById('modal-overlay')!;
-const modalTitle = document.getElementById('modal-title')!;
-const modalBody = document.getElementById('modal-body')!;
-const modalActions = document.getElementById('modal-actions')!;
 
-function closeModal() {
-  modalOverlay.classList.add('hidden');
-  modalBody.innerHTML = '';
-  modalActions.innerHTML = '';
-}
 document.getElementById('modal-close')!.addEventListener('click', closeModal);
 modalOverlay.addEventListener('click', (e) => { if (e.target === modalOverlay) closeModal(); });
 
-function openConfirmModal(message: string, onConfirm: () => Promise<void> | void) {
-  modalTitle.textContent = 'CONFIRMATION';
-  modalBody.innerHTML = `<div class="list-title">${escapeHtml(message)}</div>`;
-  modalActions.innerHTML = `
-    <button id="m-cancel" class="pill pill-light">ANNULER</button>
-    <button id="m-ok" class="pill pill-dark">CONFIRMER</button>
-  `;
-  modalOverlay.classList.remove('hidden');
-  document.getElementById('m-cancel')!.addEventListener('click', closeModal);
-  document.getElementById('m-ok')!.addEventListener('click', async () => {
-    await onConfirm();
-    closeModal();
-  });
-}
 
 function openCreatePlaylistModal() {
   modalTitle.textContent = 'NOUVELLE PLAYLIST';
@@ -2439,25 +2150,9 @@ renderer.domElement.addEventListener('pointerleave', () => {
 });
 
 // --- v0.3.2 : Paroles synchronisées (.lrc + LRCLIB) ---
-interface LyricLine { time: number; text: string; }
 let activeLyrics: LyricLine[] = [];
 let lyricsTrackId = -1;
 
-function parseLrc(raw: string): LyricLine[] {
-  const lines: LyricLine[] = [];
-  const tagRegex = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
-  for (const rawLine of raw.split('\n')) {
-    const matches = [...rawLine.matchAll(tagRegex)];
-    if (!matches.length) continue;
-    const text = rawLine.replace(tagRegex, '').trim();
-    if (!text) continue;
-    for (const m of matches) {
-      const time = Number(m[1]) * 60 + Number(m[2]);
-      lines.push({ time, text });
-    }
-  }
-  return lines.sort((a, b) => a.time - b.time);
-}
 
 function refreshLyricsIfOpen() {
   if (!panel.classList.contains('hidden') && (document.getElementById('lyrics-box') || document.getElementById('lyrics-plain-box'))) {
@@ -2526,101 +2221,6 @@ function syncActiveLyric() {
 }
 document.getElementById('btn-lyrics')?.addEventListener('click', openLyricsView);
 
-// --- v0.3.2 : Égaliseur 5 bandes (Web Audio API) ---
-const EQ_FREQS = [60, 230, 910, 3600, 14000];
-const EQ_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
-const EQ_PRESETS: Record<string, number[]> = {
-  'Plat': [0, 0, 0, 0, 0],
-  'Chaleureux': [5, 3, 0, 1.5, 2],
-  'Rock': [4, 2, -1, 3, 4],
-  'Vocal': [-2, 1, 4, 3, 1]
-};
-
-let audioCtx: AudioContext | null = null;
-let eqFilters: BiquadFilterNode[] = [];
-let eqGains: number[] = JSON.parse(localStorage.getItem('galaxie-eq') || '[0,0,0,0,0]');
-
-function ensureAudioGraph() {
-  if (audioCtx) {
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    return;
-  }
-  const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-  if (!Ctx) return;
-  audioCtx = new Ctx();
-  const srcA = audioCtx.createMediaElementSource(deckA);
-  const srcB = audioCtx.createMediaElementSource(deckB);
-  eqFilters = EQ_FREQS.map((freq, i) => {
-    const f = audioCtx!.createBiquadFilter();
-    f.type = i === 0 ? 'lowshelf' : i === EQ_FREQS.length - 1 ? 'highshelf' : 'peaking';
-    f.frequency.value = freq;
-    f.Q.value = 1.1;
-    f.gain.value = eqGains[i] || 0;
-    return f;
-  });
-  srcA.connect(eqFilters[0]);
-  srcB.connect(eqFilters[0]);
-  let prev: AudioNode = eqFilters[0];
-  for (let i = 1; i < eqFilters.length; i++) {
-    prev.connect(eqFilters[i]);
-    prev = eqFilters[i];
-  }
-  prev.connect(audioCtx.destination);
-}
-
-function hasActiveEq(): boolean {
-  return eqGains.some(g => Math.abs(g) > 0.01);
-}
-
-function applyEqGains(gains: number[]) {
-  eqGains = [...gains];
-  localStorage.setItem('galaxie-eq', JSON.stringify(eqGains));
-  eqFilters.forEach((f, i) => { f.gain.value = eqGains[i] || 0; });
-}
-
-function openEqualizerView() {
-  ensureAudioGraph();
-  openPanel('Égaliseur');
-  const presetsHtml = Object.keys(EQ_PRESETS)
-    .map(name => `<button class="pill pill-light" data-eq-preset="${name}">${name}</button>`)
-    .join('');
-
-  const bandsHtml = EQ_LABELS.map((lbl, i) => `
-    <div class="eq-band">
-      <div class="eq-val" id="eq-val-${i}">${eqGains[i] > 0 ? '+' : ''}${eqGains[i]} dB</div>
-      <input class="eq-slider" type="range" min="-12" max="12" step="0.5" value="${eqGains[i]}" data-eq-band="${i}" />
-      <div class="eq-freq">${lbl}</div>
-    </div>
-  `).join('');
-
-  panelBody.innerHTML = `
-    <div class="list-title">PRÉRÉGLAGES</div>
-    <div class="theme-row">${presetsHtml}</div>
-    <div class="list-title">BANDES DE FRÉQUENCES</div>
-    <div class="eq-grid">${bandsHtml}</div>
-  `;
-
-  panelBody.querySelectorAll('[data-eq-preset]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const preset = EQ_PRESETS[(btn as HTMLElement).dataset.eqPreset!];
-      if (preset) {
-        applyEqGains(preset);
-        openEqualizerView();
-      }
-    });
-  });
-
-  panelBody.querySelectorAll('[data-eq-band]').forEach(slider => {
-    slider.addEventListener('input', () => {
-      const idx = Number((slider as HTMLElement).dataset.eqBand);
-      const val = Number((slider as HTMLInputElement).value);
-      eqGains[idx] = val;
-      applyEqGains(eqGains);
-      const lbl = document.getElementById(`eq-val-${idx}`);
-      if (lbl) lbl.textContent = `${val > 0 ? '+' : ''}${val} dB`;
-    });
-  });
-}
 
 document.getElementById('btn-eq')?.addEventListener('click', openEqualizerView);
 
@@ -2686,84 +2286,8 @@ function openEditAlbumModal(album: Album) {
 }
 
 // --- v0.3.6 : Gestion des sessions actives ---
-function describeUserAgent(ua?: string): string {
-  if (!ua) return 'Appareil inconnu';
-  const s = ua.toLowerCase();
-  const isTauri = s.includes('tauri') || s.includes('wry');
-  let os = 'Appareil';
-  if (s.includes('android')) os = 'Android';
-  else if (s.includes('iphone') || s.includes('ipad') || s.includes('ios')) os = 'iOS';
-  else if (s.includes('windows')) os = 'Windows';
-  else if (s.includes('mac os') || s.includes('macintosh')) os = 'macOS';
-  else if (s.includes('linux')) os = 'Linux';
 
-  let client = 'Navigateur';
-  if (isTauri) client = 'App Galaxie (Tauri)';
-  else if (s.includes('edg/')) client = 'Edge';
-  else if (s.includes('firefox/')) client = 'Firefox';
-  else if (s.includes('chrome/') && !s.includes('chromium')) client = 'Chrome';
-  else if (s.includes('safari/') && !s.includes('chrome')) client = 'Safari';
 
-  return `${os} · ${client}`;
-}
-
-function formatLastSeen(lastSeen?: string, isCurrent?: boolean): string {
-  if (isCurrent) return 'En cours d’utilisation (cette session)';
-  if (!lastSeen) return 'Activité récente non horodatée';
-  const dt = new Date(lastSeen);
-  if (Number.isNaN(dt.getTime())) return lastSeen;
-  const diffMin = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
-  if (diffMin < 2) return 'Actif à l’instant';
-  if (diffMin < 60) return `Actif il y a ${diffMin} min`;
-  const diffH = Math.round(diffMin / 60);
-  if (diffH < 24) return `Actif il y a ${diffH} h`;
-  return `Dernière activité : ${dt.toLocaleDateString('fr-FR')} ${dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
-}
-
-async function renderUserSessions() {
-  const box = document.getElementById('user-sessions-section');
-  if (!box || !currentUser) return;
-  const sessions: { id: string; created_at: string; expires_at: string; user_agent?: string; last_seen_at?: string; current: boolean }[] =
-    await fetch('/api/v1/auth/sessions').then(r => r.json()).catch(() => []);
-
-  const hasOtherSessions = sessions.some(s => !s.current);
-  box.innerHTML = `
-    <div class="list-title row-between" style="margin-top:20px">
-      <span>SESSIONS ACTIVES (${sessions.length})</span>
-      ${hasOtherSessions ? '<button id="btn-revoke-others" class="pill pill-light" style="font-size:0.75rem;padding:4px 10px">Déconnecter les autres</button>' : ''}
-    </div>
-    <div id="sessions-list" style="display:flex;flex-direction:column;gap:6px"></div>
-  `;
-
-  document.getElementById('btn-revoke-others')?.addEventListener('click', async () => {
-    await fetch('/api/v1/auth/sessions', { method: 'DELETE' });
-    renderUserSessions();
-  });
-
-  const list = document.getElementById('sessions-list')!;
-  sessions.forEach(sess => {
-    const row = document.createElement('div');
-    row.className = 'list-row';
-    const created = sess.created_at ? new Date(sess.created_at).toLocaleDateString('fr-FR') : '';
-    const deviceLabel = describeUserAgent(sess.user_agent);
-    const activityLabel = formatLastSeen(sess.last_seen_at, sess.current);
-    const badge = sess.current ? ' <span class="hires-badge">ACTUELLE</span>' : '';
-    const btn = sess.current ? '' : `<button class="icon-btn" data-rev="${sess.id}" title="Révoquer">✕</button>`;
-    const rawUa = sess.user_agent ? ` · <span title="${escapeHtml(sess.user_agent)}">${escapeHtml(sess.user_agent.slice(0, 48))}${sess.user_agent.length > 48 ? '…' : ''}</span>` : '';
-    row.innerHTML = `
-      <div class="list-title">
-        ${escapeHtml(deviceLabel)}${badge}
-        <div class="list-sub">${escapeHtml(activityLabel)} · Créée le ${escapeHtml(created)}${rawUa}</div>
-      </div>
-      ${btn}
-    `;
-    row.querySelector('[data-rev]')?.addEventListener('click', async () => {
-      await fetch(`/api/v1/auth/sessions/${sess.id}`, { method: 'DELETE' });
-      renderUserSessions();
-    });
-    list.appendChild(row);
-  });
-}
 
 
 // --- v0.3.8 : Seek avec offset sur piste transcodée ---
@@ -2860,73 +2384,6 @@ window.addEventListener('beforeunload', () => savePlaybackState(true));
 
 
 // --- v0.7.3 : Configuration Scrobbling côté serveur (ListenBrainz / Maloja) ---
-async function renderScrobbleSettings() {
-  const box = document.getElementById('scrobble-settings-section');
-  if (!box) return;
-  const cfg = await fetch('/api/v1/scrobble/settings').then(r => r.json()).catch(() => ({
-    provider: 'listenbrainz', endpoint: 'https://api.listenbrainz.org', has_token: false, enabled: false,
-  }));
-
-  box.innerHTML = `
-    <div class="list-title" style="margin-top:20px">SCROBBLING SERVEUR (LISTENBRAINZ / MALOJA)</div>
-    <div class="theme-row">
-      <button class="pill ${cfg.provider === 'listenbrainz' ? 'pill-dark' : 'pill-light'}" data-scrob-prov="listenbrainz">ListenBrainz</button>
-      <button class="pill ${cfg.provider === 'maloja' ? 'pill-dark' : 'pill-light'}" data-scrob-prov="maloja">Maloja (Auto-hébergé)</button>
-      <button class="pill ${cfg.enabled ? 'pill-dark' : 'pill-light'}" id="btn-scrob-toggle">${cfg.enabled ? '✓ Activé' : 'Désactivé'}</button>
-    </div>
-    <input id="scrob-endpoint" class="search-input" type="url" placeholder="https://api.listenbrainz.org" value="${escapeHtml(cfg.endpoint || '')}" />
-    <input id="scrob-token" class="search-input" type="password" placeholder="${cfg.has_token ? 'Token enregistré (laisser vide pour conserver)' : 'Token API ListenBrainz / Maloja'}" />
-    <div class="theme-row">
-      <button id="btn-scrob-save" class="pill pill-dark">ENREGISTRER SCROBBLING</button>
-    </div>
-  `;
-
-  let selectedProvider = cfg.provider || 'listenbrainz';
-  let enabled = !!cfg.enabled;
-  const epInput = document.getElementById('scrob-endpoint') as HTMLInputElement;
-  const tokInput = document.getElementById('scrob-token') as HTMLInputElement;
-  const toggleBtn = document.getElementById('btn-scrob-toggle')!;
-
-  box.querySelectorAll('[data-scrob-prov]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      selectedProvider = (btn as HTMLElement).dataset.scrobProv || 'listenbrainz';
-      if (selectedProvider === 'listenbrainz' && !epInput.value.trim()) {
-        epInput.value = 'https://api.listenbrainz.org';
-      }
-      box.querySelectorAll('[data-scrob-prov]').forEach(b => {
-        const active = (b as HTMLElement).dataset.scrobProv === selectedProvider;
-        b.classList.toggle('pill-dark', active);
-        b.classList.toggle('pill-light', !active);
-      });
-    });
-  });
-
-  toggleBtn.addEventListener('click', () => {
-    enabled = !enabled;
-    toggleBtn.textContent = enabled ? '✓ Activé' : 'Désactivé';
-    toggleBtn.classList.toggle('pill-dark', enabled);
-    toggleBtn.classList.toggle('pill-light', !enabled);
-  });
-
-  document.getElementById('btn-scrob-save')?.addEventListener('click', async () => {
-    const res = await fetch('/api/v1/scrobble/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: selectedProvider,
-        endpoint: epInput.value.trim(),
-        token: tokInput.value.trim(),
-        enabled,
-      }),
-    });
-    if (res.ok) {
-      showToast('Configuration Scrobbling enregistrée');
-      renderScrobbleSettings();
-    } else {
-      showToast('Erreur sauvegarde Scrobbling');
-    }
-  });
-}
 
 
 // --- v0.7.4 : Édition de piste, Renommage playlist & Raccourcis clavier ---
@@ -3100,162 +2557,12 @@ document.addEventListener('keydown', (e) => {
   });
 })();
 
+function renderUserSessions() {
+  return renderUserSessionsView(currentUser);
+}
 
-// --- v0.8.2 : Partage externe (liens publics avec expiration) ---
-async function createAndCopyShare(kind: 'album' | 'playlist', targetId: number) {
-  const raw = window.prompt('Expiration en heures (ex: 24, 168 pour 7 jours, 0 = sans expiration) :', '168');
-  if (raw === null) return;
-  const hours = Math.max(0, parseInt(raw.trim() || '0', 10) || 0);
-  const res = await fetch('/api/v1/shares', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, target_id: targetId, expires_in_hours: hours }),
+function renderAdminUsers() {
+  return renderAdminUsersView(currentUser, openConfirmModal, openCreateUserModal, () => {
+    renderUserSessions();
   });
-  if (!res.ok) {
-    showToast('Impossible de créer le lien de partage');
-    return;
-  }
-  const data = await res.json();
-  const fullUrl = `${window.location.origin}${data.url}`;
-  try {
-    await navigator.clipboard.writeText(fullUrl);
-    showToast('🔗 Lien de partage copié dans le presse-papiers');
-  } catch {
-    window.prompt('Lien de partage public :', fullUrl);
-  }
 }
-
-
-// --- v0.8.3 : Intégration native Tauri (Tray, raccourcis média globaux, notifications) ---
-(() => {
-  const tauri = (window as any).__TAURI__;
-  if (!tauri?.event?.listen) return;
-  tauri.event.listen('galaxie://media-action', (ev: { payload?: string }) => {
-    const act = ev.payload;
-    if (act === 'play-pause') {
-      document.getElementById('btn-player-play')?.click();
-    } else if (act === 'next') {
-      document.getElementById('btn-player-next')?.click();
-    } else if (act === 'prev') {
-      document.getElementById('btn-player-prev')?.click();
-    }
-  });
-})();
-
-let lastNotifiedTrackId = -1;
-function notifyNativeTrack(track: Track) {
-  if (!document.hidden || lastNotifiedTrackId === track.id) return;
-  const invoke = (window as any).__TAURI__?.core?.invoke;
-  if (typeof invoke !== 'function') return;
-  lastNotifiedTrackId = track.id;
-  invoke('notify_track', { title: track.title, artist: `${track.artist} — ${track.album}` }).catch(() => {});
-}
-
-
-// --- v0.8.5 : Gestion des liens de partage dans Paramètres ---
-async function loadSettingsShares() {
-  const box = document.getElementById('settings-shares-list');
-  if (!box) return;
-  box.innerHTML = '<div class="list-sub">Chargement des liens…</div>';
-  try {
-    const res = await fetch('/api/v1/shares');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const shares: { token: string; kind: string; target_id: number; title: string; expires_at?: string; created_at: string }[] = await res.json();
-    if (!shares.length) {
-      box.innerHTML = '<div class="list-sub">Aucun lien de partage actif.</div>';
-      return;
-    }
-    box.innerHTML = shares.map((sh) => {
-      const exp = sh.expires_at ? `Expire le ${new Date(sh.expires_at).toLocaleString('fr-FR')}` : 'Sans expiration';
-      const kindLabel = sh.kind === 'album' ? 'Album' : 'Playlist';
-      return `
-        <div class="list-row" style="justify-content:space-between;align-items:center;gap:8px;">
-          <div style="min-width:0;flex:1;">
-            <div class="list-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(sh.title)}</div>
-            <div class="list-sub">${kindLabel} · ${exp}</div>
-          </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;">
-            <button class="pill pill-light btn-copy-share" data-token="${sh.token}">📋 Copier</button>
-            <button class="pill pill-dark btn-revoke-share" data-token="${sh.token}">🗑️ Révoquer</button>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    box.querySelectorAll<HTMLButtonElement>('.btn-copy-share').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const url = `${window.location.origin}/share/${btn.dataset.token}`;
-        try {
-          await navigator.clipboard.writeText(url);
-          showToast('🔗 Lien copié dans le presse-papiers');
-        } catch {
-          window.prompt('Lien de partage public :', url);
-        }
-      });
-    });
-
-    box.querySelectorAll<HTMLButtonElement>('.btn-revoke-share').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const token = btn.dataset.token;
-        if (!token) return;
-        const del = await fetch(`/api/v1/shares/${encodeURIComponent(token)}`, { method: 'DELETE' });
-        if (del.ok) {
-          showToast('🗑️ Lien de partage révoqué');
-          loadSettingsShares();
-        } else {
-          showToast('Erreur lors de la révocation');
-        }
-      });
-    });
-  } catch {
-    box.innerHTML = '<div class="list-sub">Impossible de charger les liens de partage.</div>';
-  }
-}
-
-// --- v0.8.5 : Pont Android MediaSession (Foreground Service & écran verrouillé) ---
-let lastSyncedCoverUrl = '';
-function syncAndroidMedia(track?: Track, playing?: boolean) {
-  const title = track?.title || (document.getElementById('player-title')?.textContent ?? 'Galaxie');
-  const artist = track ? `${track.artist} — ${track.album}` : (document.getElementById('player-artist')?.textContent ?? '');
-  const isPlaying = typeof playing === 'boolean' ? playing : !document.querySelector('audio')?.paused;
-  if (track?.album_id) {
-    lastSyncedCoverUrl = `${window.location.origin}/api/v1/albums/${track.album_id}/cover`;
-  }
-
-  // Titre fenêtre Desktop (comme Tidal dans la miniature Windows)
-  const invoke = (window as any).__TAURI__?.core?.invoke;
-  if (typeof invoke === 'function' && title && title !== 'Galaxie') {
-    invoke('set_window_title', { title: `${title} — ${artist} · Galaxie` }).catch(() => {});
-  }
-
-  // Pont Android MediaSession
-  const bridge = (window as any).GalaxieAndroid;
-  if (!bridge?.updateMedia) return;
-  try {
-    bridge.updateMedia(title, artist, lastSyncedCoverUrl, !!isPlaying);
-  } catch {}
-}
-
-// Synchroniser Android / Desktop sur les événements play/pause natifs de <audio>
-(() => {
-  const bindAudioSync = () => {
-    const aud = document.querySelector('audio');
-    if (!aud || (aud as any).__galaxieSyncBound) return;
-    (aud as any).__galaxieSyncBound = true;
-    aud.addEventListener('play', () => syncAndroidMedia(undefined, true));
-    aud.addEventListener('pause', () => syncAndroidMedia(undefined, false));
-  };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bindAudioSync);
-  } else {
-    bindAudioSync();
-  }
-  setTimeout(bindAudioSync, 1500);
-})();
-
-window.addEventListener('galaxie-android-media', (ev: Event) => {
-  const act = (ev as CustomEvent<string>).detail;
-  if (act === 'play-pause') document.getElementById('btn-player-play')?.click();
-  else if (act === 'next') document.getElementById('btn-player-next')?.click();
-  else if (act === 'prev') document.getElementById('btn-player-prev')?.click();
-});
