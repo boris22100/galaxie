@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"database/sql"
 	"encoding/hex"
@@ -149,9 +150,21 @@ func (s *Server) handleGlobe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, scanAlbums(rows))
 }
 
+func isValidCoverHash(hash string) bool {
+	if len(hash) < 8 || len(hash) > 80 {
+		return false
+	}
+	for _, c := range hash {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
-	hash := filepath.Base(r.PathValue("hash"))
-	if hash == "" || strings.Contains(hash, "..") {
+	hash := r.PathValue("hash")
+	if !isValidCoverHash(hash) {
 		http.NotFound(w, r)
 		return
 	}
@@ -1097,7 +1110,9 @@ func (s *Server) handleUpdateAlbumCover(w http.ResponseWriter, r *http.Request) 
 	hash := "cu_" + hex.EncodeToString(sum[:])
 	dest := filepath.Join(coversDir, hash+".jpg")
 
-	if err := exec.Command("ffmpeg", "-y", "-v", "quiet", "-i", tmpPath, "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-q:v", "4", dest).Run(); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "ffmpeg", "-y", "-v", "quiet", "-i", tmpPath, "-vf", "scale=512:512:force_original_aspect_ratio=decrease", "-q:v", "4", dest).Run(); err != nil {
 		http.Error(w, "format d'image non supporté", 400)
 		return
 	}

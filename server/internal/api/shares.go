@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -285,7 +284,7 @@ func (s *Server) handlePublicShareCover(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	if hash == "" || strings.Contains(hash, "..") {
+	if !isValidCoverHash(hash) {
 		http.NotFound(w, r)
 		return
 	}

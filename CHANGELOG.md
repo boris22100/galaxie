@@ -4,6 +4,19 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.5] - 2026-12-08
+
+### Sécurité & Durcissement
+- **Serveur HTTP** : passage sur `http.Server` avec `ReadHeaderTimeout` (10s) et `IdleTimeout` (120s) pour prévenir les connexions lentes sans interrompre le streaming.
+- **Pochettes & FFmpeg** : validation stricte `isValidCoverHash` sur `/api/v1/covers/{hash}` et les partages publics, et ajout d'un timeout de 15s (`exec.CommandContext`) sur le redimensionnement d'image lors de l'upload.
+- **En-têtes HTTP** : ajout de `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+- **Docker** : image finale figée sur `alpine:3.21` et exemple Compose durci (`read_only`, `cap_drop: ALL`, `no-new-privileges:true`, `tmpfs: /tmp`).
+
+### Ajouté
+- **Tests unitaires** : validation de `isValidCoverHash` et rejet des hashes malformés (`internal/api/v095_test.go`).
+
+---
+
 ## [0.9.4] - 2026-12-08
 
 ### Ajouté

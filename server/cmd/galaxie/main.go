@@ -81,5 +81,11 @@ func main() {
 	}
 
 	log.Printf("Galaxie écoute sur :%s (musique: %s)", port, musicDir)
-	log.Fatal(http.ListenAndServe(":"+port, handler))
+	httpSrv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Fatal(httpSrv.ListenAndServe())
 }
