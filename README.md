@@ -90,3 +90,31 @@ cd web && npm ci && npx tsc --noEmit && npm run build
 ## 📄 Licence
 
 Projet distribué sous licence **MIT** — voir [LICENSE](./LICENSE).
+
+---
+
+## ☁️ Stockage S3 compatible, Watch folder & Healthcheck
+
+### Variables d'environnement principales
+
+| Variable | Défaut | Description |
+| :--- | :--- | :--- |
+| `GALAXIE_WATCH` | `1` | Active le watch folder temps réel (`fsnotify`, debounce 4s) sur `GALAXIE_MUSIC_DIR`. Mettre `0` pour désactiver. |
+| `GALAXIE_STORAGE` | `local` | Mettre `s3` pour utiliser un bucket S3 compatible (Scaleway, OVH, MinIO, Cloudflare R2, Garage, B2, AWS…). |
+| `GALAXIE_S3_ENDPOINT` | — | Endpoint S3 (ex. `s3.fr-par.scw.cloud` ou `[https://s3.fr-par.scw.cloud](https://s3.fr-par.scw.cloud)`). |
+| `GALAXIE_S3_BUCKET` | — | Nom du bucket contenant la bibliothèque audio. |
+| `GALAXIE_S3_ACCESS_KEY` | — | Clé d'accès S3. |
+| `GALAXIE_S3_SECRET_KEY` | — | Clé secrète S3. |
+| `GALAXIE_S3_REGION` | `""` | Région S3 (ex. `fr-par`, `gra`, `us-east-1`). |
+| `GALAXIE_S3_PREFIX` | `""` | Sous-dossier optionnel dans le bucket (ex. `music/`). |
+| `GALAXIE_S3_USE_SSL` | `true` | Mettre `false` ou `0` uniquement pour un MinIO/Garage local sans TLS. |
+
+### Exemple de Healthcheck Docker (`/healthz`)
+
+```yaml
+healthcheck:
+  test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8010/healthz"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+```

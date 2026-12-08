@@ -4,6 +4,20 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.1] - 2026-12-08
+
+### Sécurité
+- Mise à jour de `golang.org/x/crypto` (`v0.58.1-0.20261009181718-2f1f834330b2`) corrigeant `GO-2026-5932`.
+
+### Ajouté
+- **Tests unitaires Backend** : couverture de `/healthz`, `/api/v1/admin/backup`, `/api/v1/admin/purge-cache` (`internal/api/ops_test.go`) et du backend S3 (`internal/storage/s3_test.go`).
+- **Documentation** : ajout des variables d'environnement S3 (`GALAXIE_STORAGE`, `GALAXIE_S3_*`), `GALAXIE_WATCH` et d'un exemple de `healthcheck` Docker dans `README.md`.
+
+### Modifié
+- **Architecture frontend modulaire** : poursuite du découpage de `web/src/main.ts` avec extraction de `ui/theme.ts`, `ui/stats.ts` et `audio/replaygain.ts`.
+
+---
+
 ## [0.9.0] - 2026-12-08
 
 ### Ajouté
