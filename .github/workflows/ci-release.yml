@@ -92,7 +92,7 @@ jobs:
           go build -o /tmp/galaxie-e2e ./cmd/galaxie
           mkdir -p /tmp/galaxie-data /tmp/galaxie-music
           GALAXIE_PORT=8010 GALAXIE_DATA_DIR=/tmp/galaxie-data GALAXIE_MUSIC_DIR=/tmp/galaxie-music GALAXIE_WATCH=0 /tmp/galaxie-e2e > /tmp/galaxie-e2e.log 2>&1 &
-          for i in $(seq 1 30); do
+          for i in {1..30}; do
             if curl -fsS [http://127.0.0.1:8010/healthz](http://127.0.0.1:8010/healthz) >/dev/null 2>&1; then
               echo "Galaxie prêt"
               break
