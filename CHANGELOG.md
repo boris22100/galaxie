@@ -4,6 +4,17 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.0.0] - 2026-12-08
+
+Première version stable de **Galaxie** pour l'auto-hébergement musical.
+
+### Points clés de la 1.0.0
+- **Serveur & Base de données** : API REST Go (`modernc.org/sqlite`), schéma versionné par `PRAGMA user_version` (avec migration propre depuis les schémas `0.9.x` et suppression des colonnes legacy de `tracks`), indexation incrémentale et *watch folder*.
+- **Sécurité & Déploiement** : timeouts HTTP et `ffmpeg`, validation stricte des hash de pochettes, en-têtes de sécurité (`Permissions-Policy`), image Docker durcie (`alpine:3.21`, `read_only`, `cap_drop`) et workflows multi-arch (`amd64` / `arm64`).
+- **Clients & Qualité** : interface Web / PWA offline, applications Desktop (Tauri) et Android, tests unitaires Go et suite de non-régression E2E Playwright exécutée en CI.
+
+---
+
 ## [0.9.6] - 2026-12-08
 
 ### Base de données & Migrations

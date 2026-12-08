@@ -1,6 +1,6 @@
 {
   "name": "galaxie-e2e",
-  "version": "0.9.6",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "test": "playwright test"
