@@ -4,6 +4,22 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.0] - 2026-12-08
+
+### Ajouté
+- **Stockage S3 compatible (`internal/storage/s3.go`)** : support natif des buckets S3 (Scaleway, OVH, MinIO, Cloudflare R2, Garage, AWS…) via `GALAXIE_STORAGE=s3` — scan incrémental par URL présignée, streaming `Range` natif et transcodage Opus à la volée.
+- **Watch folder à chaud (`internal/scanner/watcher.go`)** : surveillance récursive `fsnotify` de `GALAXIE_MUSIC_DIR` avec debounce de 4 secondes (désactivable via `GALAXIE_WATCH=0`).
+- **Healthcheck & Maintenance Admin (`internal/api/ops.go`)** :
+  - `GET /healthz` public (statut serveur, version et ping SQLite).
+  - `GET /api/v1/admin/backup` : téléchargement à chaud d'un snapshot SQLite cohérent (`VACUUM INTO`).
+  - `POST /api/v1/admin/purge-cache` : purge des caches temporaires/transcodage + checkpoint WAL, avec boutons dédiés dans Paramètres.
+- **Documentation API (`docs/API.md`)** : référence complète des endpoints REST v1.
+
+### Modifié
+- **Architecture frontend modulaire (`web/src/`)** : découpage de `main.ts` en modules dédiés (`types.ts`, `utils/format.ts`, `ui/toast.ts`, `ui/shares.ts`, `ui/sessions.ts`, `ui/scrobble.ts`, `ui/modals.ts`, `admin/users.ts`, `audio/offline.ts`, `audio/equalizer.ts`, `engine/textures.ts`, `native.ts`).
+
+---
+
 ## [0.8.7] - 2026-12-08
 
 ### Corrigé

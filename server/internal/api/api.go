@@ -21,6 +21,7 @@ import (
 
 	"github.com/boris22100/galaxie/internal/auth"
 	"github.com/boris22100/galaxie/internal/scanner"
+	"github.com/boris22100/galaxie/internal/storage"
 	"github.com/boris22100/galaxie/internal/version"
 )
 
@@ -720,6 +721,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if reqFormat == "" && !needsTranscode[strings.ToLower(format)] {
+		if storage.IsS3Path(filePath) {
+			key := storage.KeyFromPath(filePath)
+			obj, info, err := storage.OpenObject(r.Context(), key)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer obj.Close()
+			http.ServeContent(w, r, filepath.Base(key), info.LastModified, obj)
+			return
+		}
 		http.ServeFile(w, r, filePath)
 		return
 	}
@@ -764,7 +776,16 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	if startSec > 0 {
 		args = append(args, "-ss", fmt.Sprintf("%.2f", startSec))
 	}
-	args = append(args, "-i", filePath, "-vn", "-c:a", "libopus", "-b:a", bitrate, "-f", "ogg", "pipe:1")
+	ffmpegInput := filePath
+	if storage.IsS3Path(filePath) {
+		presigned, err := storage.PresignGet(r.Context(), storage.KeyFromPath(filePath), 15*time.Minute)
+		if err != nil {
+			http.Error(w, "S3 presign error", http.StatusBadGateway)
+			return
+		}
+		ffmpegInput = presigned
+	}
+	args = append(args, "-i", ffmpegInput, "-vn", "-c:a", "libopus", "-b:a", bitrate, "-f", "ogg", "pipe:1")
 	cmd := exec.CommandContext(r.Context(), "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

@@ -2,13 +2,14 @@ package scanner
 
 import (
 	"crypto/md5"
+	"context"
 	"database/sql"
+	"github.com/boris22100/galaxie/internal/storage"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -114,26 +115,14 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 	triedArtists := map[string]bool{}
 	indexed := 0
 
-	walkErr := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(d.Name()))
-		if !audioExts[ext] {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-
+	processEntry := func(path, probeTarget, fileName, ext string, size, mtime int64) error {
 		seen[path] = true
 		statusMu.Lock()
 		current.Scanned++
 		statusMu.Unlock()
 
 		if !forceFull {
-			if prev, ok := existing[path]; ok && prev.size == info.Size() && prev.mtime == info.ModTime().Unix() {
+			if prev, ok := existing[path]; ok && prev.size == size && prev.mtime == mtime {
 				statusMu.Lock()
 				current.Skipped++
 				statusMu.Unlock()
@@ -141,7 +130,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 
-		artistName, albumTitle, genre, trackTitle, trackNum, discNum, albumYear, durationMs, sampleRate, bitDepth, replaygainDb, replaygainAlbumDb := probeFile(path, rootDir, d.Name())
+		artistName, albumTitle, genre, trackTitle, trackNum, discNum, albumYear, durationMs, sampleRate, bitDepth, replaygainDb, replaygainAlbumDb := probeFile(probeTarget, rootDir, fileName)
 
 		artistImg := ensureArtistImage(artistName, coversDir, triedArtists)
 		artistID, err := upsertArtist(conn, artistName, artistImg)
@@ -159,7 +148,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 
 		if isCustom != 1 || albumID == 0 {
 			albumKey := normalizeMetaKey(artistName) + "|" + normalizeMetaKey(albumTitle)
-			coverHash := ensureCover(path, coversDir, albumKey, artistName, albumTitle, triedAlbums)
+			coverHash := ensureCover(probeTarget, coversDir, albumKey, artistName, albumTitle, triedAlbums)
 			albumID, err = upsertAlbum(conn, artistID, albumTitle, genre, coverHash)
 			if err != nil {
 				return err
@@ -171,32 +160,72 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 		}
 		_, err = conn.Exec(`
 			INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth, replaygain_db, replaygain_album_db)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-					ON CONFLICT(file_path) DO UPDATE SET
-						album_id=excluded.album_id,
-						artist_id=excluded.artist_id,
-						title=excluded.title,
-						track_num=excluded.track_num,
-						disc_num=excluded.disc_num,
-						duration_ms=excluded.duration_ms,
-						file_size=excluded.file_size,
-						file_mtime=excluded.file_mtime,
-						sample_rate=excluded.sample_rate,
-						bit_depth=excluded.bit_depth,
-						replaygain_db=excluded.replaygain_db,
-						replaygain_album_db=excluded.replaygain_album_db
-				`, albumID, artistID, trackTitle, trackNum, discNum, durationMs, path, info.Size(), info.ModTime().Unix(), strings.TrimPrefix(ext, "."), sampleRate, bitDepth, replaygainDb, replaygainAlbumDb)
-		if err != nil {
-			log.Printf("Erreur insertion %s: %v", path, err)
-			return nil
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(file_path) DO UPDATE SET
+					album_id=excluded.album_id,
+					artist_id=excluded.artist_id,
+					title=excluded.title,
+					track_num=excluded.track_num,
+					disc_num=excluded.disc_num,
+					duration_ms=excluded.duration_ms,
+					file_size=excluded.file_size,
+					file_mtime=excluded.file_mtime,
+					sample_rate=excluded.sample_rate,
+					bit_depth=excluded.bit_depth,
+					replaygain_db=excluded.replaygain_db,
+					replaygain_album_db=excluded.replaygain_album_db`,
+			albumID, artistID, trackTitle, trackNum, discNum, durationMs, path, size, mtime, strings.TrimPrefix(ext, "."), sampleRate, bitDepth, replaygainDb, replaygainAlbumDb)
+		if err == nil {
+			indexed++
+			statusMu.Lock()
+			current.Indexed++
+			statusMu.Unlock()
 		}
-
-		indexed++
-		statusMu.Lock()
-		current.Indexed++
-		statusMu.Unlock()
 		return nil
-	})
+	}
+
+	var walkErr error
+	if storage.IsS3Enabled() {
+		objs, err := storage.ListObjects(context.Background())
+		if err != nil {
+			walkErr = err
+		} else {
+			for _, obj := range objs {
+				name := filepath.Base(obj.Key)
+				ext := strings.ToLower(filepath.Ext(name))
+				if !audioExts[ext] {
+					continue
+				}
+				path := storage.PathForKey(obj.Key)
+				probeTarget := path
+				if !forceFull {
+					if prev, ok := existing[path]; ok && prev.size == obj.Size && prev.mtime == obj.LastModified.Unix() {
+						_ = processEntry(path, probeTarget, name, ext, obj.Size, obj.LastModified.Unix())
+						continue
+					}
+				}
+				if presigned, err := storage.PresignGet(context.Background(), obj.Key, 10*time.Minute); err == nil {
+					probeTarget = presigned
+				}
+				_ = processEntry(path, probeTarget, name, ext, obj.Size, obj.LastModified.Unix())
+			}
+		}
+	} else {
+		walkErr = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(d.Name()))
+			if !audioExts[ext] {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			return processEntry(path, path, d.Name(), ext, info.Size(), info.ModTime().Unix())
+		})
+	}
 
 	// Nettoyage des pistes supprimées et des albums/artistes orphelins
 	removed := 0

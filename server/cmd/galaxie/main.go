@@ -11,6 +11,7 @@ import (
 	"github.com/boris22100/galaxie/internal/auth"
 	"github.com/boris22100/galaxie/internal/db"
 	"github.com/boris22100/galaxie/internal/scanner"
+	"github.com/boris22100/galaxie/internal/storage"
 	"github.com/boris22100/galaxie/web"
 )
 
@@ -30,6 +31,10 @@ func main() {
 	os.MkdirAll(dataDir, 0755)
 	os.MkdirAll(musicDir, 0755)
 
+	if err := storage.InitFromEnv(); err != nil {
+		log.Fatalf("Erreur S3: %v", err)
+	}
+
 	conn, err := db.Open(dataDir)
 	if err != nil {
 		log.Fatalf("Erreur SQLite: %v", err)
@@ -40,7 +45,7 @@ func main() {
 		if n, err := scanner.ScanDir(conn, musicDir, dataDir, false); err == nil {
 			log.Printf("Scan initial terminé : %d pistes indexées", n)
 		}
-		if os.Getenv("GALAXIE_WATCH") != "0" {
+		if !storage.IsS3Enabled() && os.Getenv("GALAXIE_WATCH") != "0" {
 			go scanner.StartWatcher(conn, musicDir, dataDir)
 		}
 		if scanIntervalStr != "0" && scanIntervalStr != "off" {
