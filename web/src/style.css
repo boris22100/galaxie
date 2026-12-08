@@ -37,6 +37,18 @@
   --accent: #34d399;
   --star-active: #34d399;
 }
+[data-theme="clever"] {
+  --bg: #f8f9fa;
+  --fg: #181a1f;
+  --fg-muted: #5f6672;
+  --surface: rgba(255, 255, 255, 0.96);
+  --border: rgba(24, 26, 31, 0.12);
+  --pill-light: #eef1f5;
+  --pill-dark: #e5534b;
+  --pill-dark-fg: #ffffff;
+  --accent: #2563eb;
+}
+
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 

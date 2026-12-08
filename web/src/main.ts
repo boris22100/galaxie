@@ -760,6 +760,7 @@ function openSettingsView() {
     <div class="settings-section-title">THÈME VISUEL</div>
 <div class="theme-row">
       <button class="pill ${curTheme === 'bowiz' ? 'pill-dark' : 'pill-light'}" data-set-theme="bowiz">❖ BoWiz</button>
+      <button class="pill ${curTheme === 'clever' ? 'pill-dark' : 'pill-light'}" data-set-theme="clever">☁ Clever</button>
       <button class="pill ${curTheme === 'dark' ? 'pill-dark' : 'pill-light'}" data-set-theme="dark">☾ Sombre</button>
       <button class="pill ${curTheme === 'light' ? 'pill-dark' : 'pill-light'}" data-set-theme="light">☀ Clair</button>
     </div>
