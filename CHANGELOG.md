@@ -4,6 +4,16 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [0.9.3] - 2026-12-08
+
+### Ajouté
+- **Tests unitaires API** : couverture de `/api/v1/search`, `/api/v1/favorites`, `/api/v1/recent` et `/api/v1/smart-playlists` (`internal/api/v093_test.go`).
+
+### Modifié
+- **Architecture frontend modulaire** : extraction de `web/src/audio/player.ts` (`getNextQueueIndex`, `playQueue`, `togglePlayPause`, `enqueueTracks`) hors de `web/src/main.ts`.
+
+---
+
 ## [0.9.2] - 2026-12-08
 
 ### Ajouté

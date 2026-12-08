@@ -1,3 +1,4 @@
+import { enqueueTracksWith, getNextQueueIndexFrom, playQueueWith, togglePlayPauseWith, type PlayerDeps } from './audio/player';
 import { showGlobeScene, showOrbitSceneView, type GlobeSpriteItem, type OrbitNodeItem, type OrbitSceneItem } from './engine/globe';
 import { SleepController } from './audio/sleep';
 import { applyThemeScene } from './ui/theme';
@@ -190,18 +191,6 @@ let crossfadeSec = Number(localStorage.getItem('galaxie-crossfade') || '0');
 let crossfadeTimer: number | null = null;
 let isFading = false;
 
-function getNextQueueIndex(): number {
-  if (!queue.length) return -1;
-  if (repeatMode === 'one') return queueIdx;
-  if (shuffleMode && queue.length > 1) {
-    let next = queueIdx;
-    while (next === queueIdx) next = Math.floor(Math.random() * queue.length);
-    return next;
-  }
-  if (queueIdx + 1 < queue.length) return queueIdx + 1;
-  if (repeatMode === 'all') return 0;
-  return -1;
-}
 
 function preloadStandbyTrack() {
   const nextIdx = getNextQueueIndex();
@@ -1021,76 +1010,7 @@ function updateNowPlayingUI(t: Track) {
   playerBar.classList.remove('hidden');
 }
 
-function playQueue(tracks: Track[], index: number) {
-  queue = tracks;
-  queueIdx = index;
-  const t = queue[queueIdx];
-  if (!t) return;
 
-  standbyDeck.pause();
-  standbyDeck.removeAttribute('src');
-  preloadedTrackId = -1;
-  gaplessSwapped = false;
-
-  seekOffset = 0;
-  activeDeck.src = buildStreamUrl(t, 0);
-  const targetVol = computeTargetVolume(t);
-  activeDeck.volume = targetVol;
-  activeDeck.play().then(() => {
-    if (crossfadeSec > 0) {
-      activeDeck.volume = 0.02;
-      let step = 0;
-      const steps = Math.max(4, Math.round((crossfadeSec * 1000) / 80));
-      const iv = window.setInterval(() => {
-        step++;
-        activeDeck.volume = Math.min(targetVol, targetVol * (step / steps));
-        if (step >= steps) window.clearInterval(iv);
-      }, 80);
-    }
-  }).catch(() => {});
-  scheduleCrossfade();
-  recordTrackPlay(t.id);
-
-  pendingResumePos = 0;
-  updateNowPlayingUI(t);
-  refreshTimeReadout();
-  updateMediaSession();
-  refreshLyricsIfOpen();
-  savePlaybackState(true);
-}
-
-async function togglePlayPause() {
-  if (!activeDeck.src) {
-    const restored = queue[queueIdx];
-    if (restored) {
-      const resumeAt = pendingResumePos;
-      pendingResumePos = 0;
-      if (resumeAt > 0 && isCurrentTrackTranscoded()) {
-        seekOffset = resumeAt;
-        activeDeck.src = buildStreamUrl(restored, resumeAt);
-      } else {
-        seekOffset = 0;
-        activeDeck.src = buildStreamUrl(restored, 0);
-        if (resumeAt > 0) {
-          activeDeck.addEventListener('loadedmetadata', () => {
-            if (activeDeck.duration && resumeAt < activeDeck.duration - 1) {
-              activeDeck.currentTime = resumeAt;
-            }
-          }, { once: true });
-        }
-      }
-      activeDeck.volume = computeTargetVolume(restored);
-      activeDeck.play().catch(() => {});
-      scheduleCrossfade();
-      return;
-    }
-    const tracks: Track[] = await fetch('/api/v1/tracks/random').then(r => r.json()).catch(() => []);
-    if (tracks.length) playQueue(tracks, 0);
-    return;
-  }
-  if (activeDeck.paused) activeDeck.play().catch(() => {});
-  else activeDeck.pause();
-}
 
 let lastMediaPosSync = 0;
 
@@ -1448,27 +1368,6 @@ btnRepeat.addEventListener('click', () => {
 });
 
 // File d'attente interactive (Lire ensuite, réordonner, supprimer, mélanger)
-function enqueueTracks(tracks: Track[], where: 'next' | 'end') {
-  if (!tracks.length) return;
-  if (!queue.length) {
-    playQueue([...tracks], 0);
-    showToast(`Lecture lancée (${tracks.length} titre${tracks.length > 1 ? 's' : ''})`);
-    return;
-  }
-  const copy = [...queue];
-  if (where === 'next') {
-    const pos = Math.max(0, queueIdx + 1);
-    copy.splice(pos, 0, ...tracks);
-    queue = copy;
-    preloadedTrackId = -1;
-    showToast(tracks.length === 1 ? `« ${tracks[0].title} » lu ensuite` : `${tracks.length} titres ajoutés à la suite`);
-  } else {
-    copy.push(...tracks);
-    queue = copy;
-    showToast(tracks.length === 1 ? `« ${tracks[0].title} » ajouté à la file` : `${tracks.length} titres ajoutés à la file`);
-  }
-  savePlaybackState(true);
-}
 
 function openQueueView() {
   openPanel(`File d'attente (${queue.length})`);
@@ -2420,4 +2319,50 @@ function showGlobe() {
 
 function showOrbitScene(centerLabel: string, subLabel: string, items: OrbitSceneItem[], centerImageHash?: string) {
   return showOrbitSceneView(globeDeps(), centerLabel, subLabel, items, centerImageHash);
+}
+
+function playerDeps(): PlayerDeps {
+  return {
+    getQueue: () => queue,
+    setQueue: (tracks: Track[]) => { queue = tracks; },
+    getQueueIdx: () => queueIdx,
+    setQueueIdx: (idx: number) => { queueIdx = idx; },
+    getRepeatMode: () => repeatMode,
+    getShuffleMode: () => shuffleMode,
+    getActiveDeck: () => activeDeck,
+    getStandbyDeck: () => standbyDeck,
+    setPreloadedTrackId: (id: number) => { preloadedTrackId = id; },
+    setGaplessSwapped: (v: boolean) => { gaplessSwapped = v; },
+    setSeekOffset: (sec: number) => { seekOffset = sec; },
+    getPendingResumePos: () => pendingResumePos,
+    setPendingResumePos: (sec: number) => { pendingResumePos = sec; },
+    getCrossfadeSec: () => crossfadeSec,
+    isCurrentTrackTranscoded,
+    buildStreamUrl,
+    computeTargetVolume,
+    scheduleCrossfade,
+    recordTrackPlay,
+    updateNowPlayingUI,
+    refreshTimeReadout,
+    updateMediaSession,
+    refreshLyricsIfOpen,
+    savePlaybackState,
+    showToast,
+  };
+}
+
+function getNextQueueIndex(): number {
+  return getNextQueueIndexFrom(playerDeps());
+}
+
+function playQueue(tracks: Track[], index: number) {
+  playQueueWith(playerDeps(), tracks, index);
+}
+
+async function togglePlayPause() {
+  return togglePlayPauseWith(playerDeps());
+}
+
+function enqueueTracks(tracks: Track[], where: 'next' | 'end') {
+  enqueueTracksWith(playerDeps(), tracks, where);
 }
