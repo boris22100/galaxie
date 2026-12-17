@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/boris22100/galaxie/internal/db"
 )
@@ -17,6 +18,10 @@ func TestAPIv072TracksGenresYearsM3U8AndAlbumEdit(t *testing.T) {
 		t.Fatalf("db.Open: %v", err)
 	}
 	defer conn.Close()
+
+	// La migration v3 ajoute une FK playlists.user_id -> users : créer
+	// l'utilisateur avant toute playlist.
+	_, _ = conn.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`)
 
 	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('King Crimson', 'king crimson')`)
 	arID, _ := res.LastInsertId()
@@ -136,14 +141,20 @@ func TestAPIv073SmartPlaylistsStatsAndScrobble(t *testing.T) {
 	}
 
 	// 2. Scrobble vers un serveur ListenBrainz simulé
+	// G3 : endpoint https obligatoire et client sortant durci (anti-SSRF).
+	// En test, on remplace la fabrique de client pour autoriser le serveur
+	// TLS local (le client de production refuse le loopback par design).
 	scrobbleReceived := false
-	mockLB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mockLB := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/1/submit-listens" && r.Header.Get("Authorization") == "Token secret-token" {
 			scrobbleReceived = true
 		}
 		w.WriteHeader(200)
 	}))
 	defer mockLB.Close()
+	oldFactory := outboundClientFactory
+	outboundClientFactory = func(timeout time.Duration) *http.Client { return mockLB.Client() }
+	defer func() { outboundClientFactory = oldFactory }()
 
 	cfgPayload, _ := json.Marshal(map[string]any{
 		"provider": "listenbrainz",
@@ -155,6 +166,14 @@ func TestAPIv073SmartPlaylistsStatsAndScrobble(t *testing.T) {
 	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/scrobble/settings", bytes.NewReader(cfgPayload)))
 	if rr.Code != 200 {
 		t.Fatalf("PUT /scrobble/settings status %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// G3 : un endpoint non-https doit être refusé.
+	cfgHTTP, _ := json.Marshal(map[string]any{"provider": "listenbrainz", "endpoint": "http://api.listenbrainz.org", "token": "t", "enabled": true})
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/scrobble/settings", bytes.NewReader(cfgHTTP)))
+	if rr.Code != 400 {
+		t.Fatalf("endpoint http accepté (status %d), https obligatoire attendu", rr.Code)
 	}
 
 	srv.scrobbleTrack(1, trID)

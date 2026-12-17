@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/boris22100/galaxie/internal/api"
@@ -22,7 +23,57 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// Recommandation 4 : refus au démarrage des secrets et mots de passe
+// d'exemple laissés par une copie de .env ou docker-compose.
+var exampleSecretValues = map[string]bool{
+	"changeme": true, "change-me": true, "change_me": true,
+	"secret": true, "password": true, "example": true,
+	"minioadmin": true, "votre-secret": true, "your-secret": true,
+}
+
+func checkEnvSecrets() {
+	for _, kv := range os.Environ() {
+		parts := strings.SplitN(kv, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		name, val := parts[0], strings.TrimSpace(parts[1])
+		if val == "" || !strings.HasPrefix(name, "GALAXIE_") {
+			continue
+		}
+		upper := strings.ToUpper(name)
+		if !strings.Contains(upper, "SECRET") && !strings.Contains(upper, "PASSWORD") &&
+			!strings.Contains(upper, "TOKEN") && !strings.Contains(upper, "KEY") {
+			continue
+		}
+		if exampleSecretValues[strings.ToLower(val)] {
+			log.Fatalf("Refus de démarrer : %s utilise une valeur d'exemple (%q). Définissez un vrai secret.", name, val)
+		}
+	}
+}
+
+// limitBody applique un plafond global sur les corps de requête (G9 /
+// recommandation 5) : 1 Mo par défaut, davantage pour l'import M3U et
+// l'upload de pochette.
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			var max int64 = 1 << 20 // 1 Mo
+			p := r.URL.Path
+			switch {
+			case strings.HasSuffix(p, "/import"):
+				max = 4 << 20 // import M3U : jusqu'à 20000 entrées
+			case strings.Contains(p, "/cover"):
+				max = 20 << 20 // upload de pochette
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, max)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
+	checkEnvSecrets()
 	port := envOr("GALAXIE_PORT", "8010")
 	dataDir := envOr("GALAXIE_DATA_DIR", "./data")
 	musicDir := envOr("GALAXIE_MUSIC_DIR", "./music")
@@ -74,10 +125,10 @@ func main() {
 		mux.Handle("/", http.FileServer(http.FS(distFS)))
 	}
 
-	var handler http.Handler = authSvc.Middleware(mux)
+	var handler http.Handler = limitBody(authSvc.Middleware(mux))
 	if os.Getenv("GALAXIE_AUTH_DISABLED") == "1" {
 		log.Printf("ATTENTION : Authentification désactivée (GALAXIE_AUTH_DISABLED=1)")
-		handler = mux
+		handler = limitBody(mux)
 	}
 
 	log.Printf("Galaxie écoute sur :%s (musique: %s)", port, musicDir)
@@ -85,6 +136,7 @@ func main() {
 		Addr:              ":" + port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second, // G9 : corps de requête plafonné dans le temps aussi
 		IdleTimeout:       120 * time.Second,
 	}
 	log.Fatal(httpSrv.ListenAndServe())

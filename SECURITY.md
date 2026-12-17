@@ -6,15 +6,29 @@ Seule la dernière version mineure publiée reçoit des correctifs de sécurité
 
 | Version | Supportée |
 | :--- | :--- |
-| `0.8.x` | ✅ Oui |
-| `< 0.8.0` | ❌ Non |
+| `1.1.x` | ✅ Oui |
+| `1.0.x` | ✅ Oui |
+| `< 1.0.0` | ❌ Non |
 
 ## Mesures de sécurité en place
 
 - **Surface réduite** : binaire Go statique (`modernc.org/sqlite`, sans CGO) sur image Alpine minimale.
 - **Isolation web** : Content Security Policy (CSP) stricte, CORS par liste blanche, authentification par session/token et liens publics `/share/{token}` révocables avec expiration optionnelle.
-- **Audit des vulnérabilités (CVE)** : scan automatisé via **Trivy** dans GitHub Actions (`CRITICAL` / `HIGH`).
-- **Zéro télémétrie** : aucune donnée envoyée à des tiers.
+- **Audit des vulnérabilités (CVE)** : scan automatisé via **Trivy** dans GitHub Actions (`CRITICAL` / `HIGH`), `govulncheck` recommandé à chaque montée de toolchain Go.
+- **Secrets** : au démarrage, le serveur refuse les valeurs d'exemple (`changeme`, `minioadmin`, `password`…) sur toute variable `GALAXIE_*SECRET/PASSWORD/TOKEN/KEY`. L'initialisation du premier admin peut être protégée par `GALAXIE_SETUP_SECRET` (en-tête `X-Setup-Secret` requis).
+- **Reverse proxy** : `X-Forwarded-For` n'est lu que si `GALAXIE_TRUST_PROXY=1`, et uniquement depuis les proxys listés dans `GALAXIE_TRUSTED_PROXIES` (CIDR) ; la limite de connexions est comptée par IP réelle et par nom d'utilisateur.
+- **Requêtes sortantes** : le scrobbling (ListenBrainz/Maloja) exige https et passe par un client HTTP qui refuse les adresses internes (loopback, privé, link-local, CGNAT) et ne suit pas les redirections.
+
+## Données envoyées à des tiers
+
+Le serveur **n'envoie aucune donnée de vos bibliothèques** à des tiers et n'a aucune télémétrie, mais il **peut contacter des services publics** pour enrichir les métadonnées :
+
+- **Deezer** et **MusicBrainz** : images d'artistes et métadonnées (titres/années).
+- **Cover Art Archive** : pochettes d'albums.
+- **LRCLIB** : paroles synchronisées (`.lrc`).
+- **ListenBrainz / Maloja** : uniquement si le scrobbling est activé par un utilisateur (titres écoutés, envoyés au serveur que vous configurez).
+
+Pour un serveur 100 % hors ligne, définissez `GALAXIE_ONLINE_METADATA=0` : les appels Deezer, MusicBrainz, Cover Art Archive et LRCLIB sont désactivés (les pochettes/paroles locales continuent de fonctionner).
 
 ## Signaler une vulnérabilité
 

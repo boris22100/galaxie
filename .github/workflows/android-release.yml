@@ -5,25 +5,31 @@ on:
     tags: [ "v*" ]
   workflow_dispatch:
 
+# G11 : permissions minimales par défaut ; écriture seulement pour la
+# publication de l'APK.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: "web/package-lock.json"
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: "temurin"
           java-version: "17"
@@ -36,12 +42,12 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
 
       - name: Setup Rust (aarch64-linux-android)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android
 
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./desktop/src-tauri -> target"
 
@@ -54,7 +60,7 @@ jobs:
       - name: Install Tauri CLI, generate icons & init Android
         working-directory: desktop
         run: |
-          npm install
+          npm ci
           npx tauri android init --ci
           npx tauri icon src-tauri/icons/app-icon.png
 
@@ -288,7 +294,7 @@ jobs:
               MediaPlaybackService.onMediaAction = { act ->
                 runOnUiThread {
                   webViewRef?.get()?.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('galaxie-android-media', { detail: '$act' }))",
+                    "window.dispatchEvent(new CustomEvent('galaxie-android-media', { detail: '\$act' }))",
                     null
                   )
                 }
@@ -372,6 +378,6 @@ jobs:
 
       - name: Upload APK to Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: Galaxie_*_aarch64.apk

@@ -15,7 +15,7 @@ type migration struct {
 }
 
 // LatestSchemaVersion est la version courante du schéma SQLite (PRAGMA user_version).
-const LatestSchemaVersion = 2
+const LatestSchemaVersion = 3
 
 func Open(dataDir string) (*sql.DB, error) {
 	dbPath := filepath.Join(dataDir, "galaxie.db")
@@ -233,6 +233,94 @@ var migrations = []migration{
 			return nil
 		},
 	},
+	{
+		// G6/G7 : AUTOINCREMENT sur users et playlists (pas de réattribution d'id),
+		// clés étrangères vers users(id) ON DELETE CASCADE sur playlists, shares,
+		// user_favorites et user_plays, et purge des orphelins avant reconstruction.
+		version: 3,
+		name:    "user_integrity_autoincrement_cascades",
+		up: func(tx *sql.Tx) error {
+			stmts := []string{
+				`DELETE FROM playlists WHERE user_id NOT IN (SELECT id FROM users)`,
+				`DELETE FROM shares WHERE user_id NOT IN (SELECT id FROM users)`,
+				`DELETE FROM user_favorites WHERE user_id NOT IN (SELECT id FROM users)`,
+				`DELETE FROM user_plays WHERE user_id NOT IN (SELECT id FROM users)`,
+				`DELETE FROM user_scrobble_settings WHERE user_id NOT IN (SELECT id FROM users)`,
+				`DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)`,
+				`DELETE FROM shares WHERE kind = 'playlist' AND target_id NOT IN (SELECT id FROM playlists)`,
+				`DELETE FROM shares WHERE kind = 'album' AND target_id NOT IN (SELECT id FROM albums)`,
+			}
+			for _, q := range stmts {
+				if _, err := tx.Exec(q); err != nil {
+					return err
+				}
+			}
+
+			rebuilds := []string{
+				`CREATE TABLE users_new (
+					id            INTEGER PRIMARY KEY AUTOINCREMENT,
+					username      TEXT NOT NULL UNIQUE,
+					password_hash TEXT NOT NULL,
+					role          TEXT NOT NULL DEFAULT 'user',
+					created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+				)`,
+				`INSERT INTO users_new (id, username, password_hash, role, created_at)
+					SELECT id, username, password_hash, role, created_at FROM users`,
+				`DROP TABLE users`,
+				`ALTER TABLE users_new RENAME TO users`,
+				`CREATE TABLE playlists_new (
+					id         INTEGER PRIMARY KEY AUTOINCREMENT,
+					user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+					name       TEXT NOT NULL,
+					created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+				)`,
+				`INSERT INTO playlists_new (id, user_id, name, created_at)
+					SELECT id, user_id, name, created_at FROM playlists`,
+				`DROP TABLE playlists`,
+				`ALTER TABLE playlists_new RENAME TO playlists`,
+				`CREATE TABLE shares_new (
+					token      TEXT PRIMARY KEY,
+					user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+					kind       TEXT NOT NULL,
+					target_id  INTEGER NOT NULL,
+					expires_at TEXT,
+					created_at TEXT NOT NULL
+				)`,
+				`INSERT INTO shares_new (token, user_id, kind, target_id, expires_at, created_at)
+					SELECT token, user_id, kind, target_id, expires_at, created_at FROM shares`,
+				`DROP TABLE shares`,
+				`ALTER TABLE shares_new RENAME TO shares`,
+				`CREATE TABLE user_favorites_new (
+					user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+					track_id   INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+					created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+					PRIMARY KEY (user_id, track_id)
+				)`,
+				`INSERT INTO user_favorites_new (user_id, track_id, created_at)
+					SELECT user_id, track_id, created_at FROM user_favorites`,
+				`DROP TABLE user_favorites`,
+				`ALTER TABLE user_favorites_new RENAME TO user_favorites`,
+				`CREATE TABLE user_plays_new (
+					user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+					track_id       INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+					play_count     INTEGER NOT NULL DEFAULT 1,
+					last_played_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+					PRIMARY KEY (user_id, track_id)
+				)`,
+				`INSERT INTO user_plays_new (user_id, track_id, play_count, last_played_at)
+					SELECT user_id, track_id, play_count, last_played_at FROM user_plays`,
+				`DROP TABLE user_plays`,
+				`ALTER TABLE user_plays_new RENAME TO user_plays`,
+				`CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id)`,
+			}
+			for _, q := range rebuilds {
+				if _, err := tx.Exec(q); err != nil {
+					return fmt.Errorf("rebuild: %w", err)
+				}
+			}
+			return nil
+		},
+	},
 }
 
 func migrate(conn *sql.DB) error {
@@ -240,6 +328,16 @@ func migrate(conn *sql.DB) error {
 	if err := conn.QueryRow(`PRAGMA user_version`).Scan(&current); err != nil {
 		return fmt.Errorf("read user_version: %w", err)
 	}
+
+	// Les reconstructions de tables (migration 3) exigent de désactiver
+	// temporairement le contrôle des clés étrangères. Ce PRAGMA étant sans
+	// effet à l'intérieur d'une transaction, il est géré ici, hors transaction.
+	if _, err := conn.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("disable foreign_keys: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(`PRAGMA foreign_keys = ON`)
+	}()
 
 	for _, m := range migrations {
 		if m.version <= current {

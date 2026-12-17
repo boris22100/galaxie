@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/boris22100/galaxie/internal/auth"
@@ -712,10 +714,186 @@ var needsTranscode = map[string]bool{
 	"dsf": true, "wma": true, "ape": true, "aiff": true,
 }
 
+// safeFilePath vérifie que path, une fois ses liens symboliques résolus,
+// reste sous la racine de la bibliothèque musicale. Protège contre un
+// symlink dans la bibliothèque qui ferait servir n'importe quel fichier
+// lisible du disque (G4). Renvoie true si aucun contrôle n'est applicable
+// (bibliothèque locale non configurée, stockage S3).
+func (s *Server) safeFilePath(path string) bool {
+	if s.MusicDir == "" || storage.IsS3Path(path) {
+		return true
+	}
+	root, err := filepath.EvalSymlinks(s.MusicDir)
+	if err != nil {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+var safeOutboundDialer = &net.Dialer{Timeout: 10 * time.Second}
+
+// isPublicIP rejette les adresses internes : loopback, privées, link-local,
+// multicast, unspecified et CGNAT (100.64.0.0/10).
+func isPublicIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	if ip.To4() != nil {
+		cgnat := net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+		if cgnat.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeDialContext résout l'hôte et refuse d'établir une connexion vers une
+// adresse interne (anti-SSRF, G3).
+func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ia := range ips {
+		if isPublicIP(ia.IP) {
+			return safeOutboundDialer.DialContext(ctx, network, net.JoinHostPort(ia.IP.String(), port))
+		}
+	}
+	return nil, errors.New("galaxie: destination interne refusée")
+}
+
+// safeOutboundClient renvoie un client HTTP durci pour les requêtes
+// sortantes pilotées par l'utilisateur (scrobbling) : pas de redirection,
+// résolution filtrée contre les réseaux internes.
+func safeOutboundClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext:           safeDialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: timeout,
+			DisableKeepAlives:     true,
+			MaxIdleConns:          2,
+			IdleConnTimeout:       15 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// outboundClientFactory est injectable pour les tests (le client durci
+// refuse par design les destinations internes comme 127.0.0.1).
+var outboundClientFactory = safeOutboundClient
+
+// --- G10 : plafonnement des transcodages ffmpeg ---
+
+var (
+	transcodeSemsOnce  sync.Once
+	globalTranscodeSem chan struct{}
+	transcodeUserSems  map[int64]chan struct{}
+	transcodeUserMu    sync.Mutex
+)
+
+// maxM3UEntries plafonne le nombre d'entrées traitées lors d'un import M3U (G9).
+const maxM3UEntries = 20000
+
+func transcodeLimit() int {
+	if v := os.Getenv("GALAXIE_MAX_TRANSCODES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			if n > 8 {
+				return 8
+			}
+			return n
+		}
+	}
+	return 4
+}
+
+func getTranscodeSems() (chan struct{}, map[int64]chan struct{}) {
+	transcodeSemsOnce.Do(func() {
+		globalTranscodeSem = make(chan struct{}, transcodeLimit())
+		transcodeUserSems = make(map[int64]chan struct{})
+	})
+	return globalTranscodeSem, transcodeUserSems
+}
+
+// acquireTranscodeSlot réserve une place ffmpeg : sémaphore global
+// (GALAXIE_MAX_TRANSCODES, défaut 4, borné [1..8]) et plafond de 2 par
+// utilisateur. Renvoie false si aucun slot n'est libéré en 30 s.
+func acquireTranscodeSlot(uid int64) (release func(), ok bool) {
+	gsem, usems := getTranscodeSems()
+	transcodeUserMu.Lock()
+	usem, exists := usems[uid]
+	if !exists {
+		usem = make(chan struct{}, 2)
+		usems[uid] = usem
+	}
+	transcodeUserMu.Unlock()
+
+	select {
+	case gsem <- struct{}{}:
+	case <-time.After(30 * time.Second):
+		return nil, false
+	}
+	select {
+	case usem <- struct{}{}:
+	case <-time.After(30 * time.Second):
+		<-gsem
+		return nil, false
+	}
+	return func() { <-usem; <-gsem }, true
+}
+
+var (
+	inflightMu sync.Mutex
+	inflight   = map[string]chan struct{}{}
+)
+
+// beginTranscodeFlight mutualise les transcodages identiques (même fichier,
+// même bitrate, mise en cache complète) : un seul ffmpeg à la fois, les
+// requêtes concurrentes attendent puis servent le cache.
+func beginTranscodeFlight(key string) (wait chan struct{}, done func()) {
+	inflightMu.Lock()
+	defer inflightMu.Unlock()
+	if ch, ok := inflight[key]; ok {
+		return ch, nil
+	}
+	ch := make(chan struct{})
+	inflight[key] = ch
+	return nil, func() {
+		inflightMu.Lock()
+		delete(inflight, key)
+		close(ch)
+		inflightMu.Unlock()
+	}
+}
+
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var filePath, format string
 	if err := s.DB.QueryRow(`SELECT file_path, format FROM tracks WHERE id = ?`, id).Scan(&filePath, &format); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// G4 : refuser tout fichier dont le chemin réel sort de la bibliothèque.
+	if !s.safeFilePath(filePath) {
 		http.NotFound(w, r)
 		return
 	}
@@ -770,6 +948,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				// Seek rapide sans ré-encodage depuis le fichier déjà en cache
+				release, ok := acquireTranscodeSlot(currentUserID(r))
+				if !ok {
+					http.Error(w, "trop de transcodages simultanés, réessayez plus tard", http.StatusServiceUnavailable)
+					return
+				}
 				args := []string{"-v", "quiet", "-ss", fmt.Sprintf("%.2f", startSec), "-i", cachePath, "-c", "copy", "-f", "ogg", "pipe:1"}
 				cmd := exec.CommandContext(r.Context(), "ffmpeg", args...)
 				stdout, err := cmd.StdoutPipe()
@@ -779,11 +962,43 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("X-Galaxie-Cache", "HIT-SEEK")
 					_, _ = io.Copy(w, stdout)
 					_ = cmd.Wait()
+					release()
 					return
 				}
+				release()
 			}
 		}
 	}
+
+	// G10 : mutualisation des transcodages complets identiques — un seul
+	// ffmpeg par (piste, bitrate) tant que le cache n'est pas rempli.
+	if startSec == 0 && cachePath != "" {
+		if wait, done := beginTranscodeFlight(cachePath); wait != nil {
+			select {
+			case <-wait:
+			case <-time.After(30 * time.Second):
+			case <-r.Context().Done():
+				return
+			}
+			if _, err := os.Stat(cachePath); err == nil {
+				touchCacheFile(cachePath)
+				w.Header().Set("Content-Type", "audio/ogg")
+				w.Header().Set("X-Galaxie-Cache", "HIT")
+				http.ServeFile(w, r, cachePath)
+				return
+			}
+		} else {
+			defer done()
+		}
+	}
+
+	// G10 : sémaphores global + par utilisateur autour de ffmpeg.
+	releaseSlot, ok := acquireTranscodeSlot(currentUserID(r))
+	if !ok {
+		http.Error(w, "trop de transcodages simultanés, réessayez plus tard", http.StatusServiceUnavailable)
+		return
+	}
+	defer releaseSlot()
 
 	args := []string{"-v", "quiet"}
 	if startSec > 0 {
@@ -951,14 +1166,27 @@ WHERE t.id = ?
 		return
 	}
 
-	// 1. Fichier .lrc local à côté de la piste
-	lrcPath := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
-	if data, err := os.ReadFile(lrcPath); err == nil && len(data) > 0 {
-		writeJSON(w, map[string]any{"synced": true, "lyrics": string(data), "source": "local"})
+	// G4 : refuser les pistes dont le chemin réel sort de la bibliothèque.
+	if !s.safeFilePath(filePath) {
+		http.NotFound(w, r)
 		return
 	}
 
-	// 2. Fallback en ligne : LRCLIB.net (API ouverte sans clé)
+	// 1. Fichier .lrc local à côté de la piste
+	lrcPath := strings.TrimSuffix(filePath, filepath.Ext(filePath)) + ".lrc"
+	if s.safeFilePath(lrcPath) {
+		if data, err := os.ReadFile(lrcPath); err == nil && len(data) > 0 {
+			writeJSON(w, map[string]any{"synced": true, "lyrics": string(data), "source": "local"})
+			return
+		}
+	}
+
+	// 2. Fallback en ligne : LRCLIB.net (API ouverte sans clé),
+	// désactivable via GALAXIE_ONLINE_METADATA=0.
+	if !scanner.OnlineMetadataEnabled() {
+		writeJSON(w, map[string]any{"synced": false, "lyrics": "", "source": "none"})
+		return
+	}
 	params := url.Values{}
 	params.Set("artist_name", artist)
 	params.Set("track_name", title)
@@ -1141,6 +1369,16 @@ func isSafePublicURL(raw string) bool {
 	return true
 }
 
+// pathSuffixKeys décompose "a/b/c.flac" en ["a/b/c.flac", "b/c.flac", "c.flac"].
+func pathSuffixKeys(p string) []string {
+	parts := strings.Split(p, "/")
+	keys := make([]string, 0, len(parts))
+	for i := range parts {
+		keys = append(keys, strings.Join(parts[i:], "/"))
+	}
+	return keys
+}
+
 func normalizeM3UKey(s string) string {
 	r := strings.NewReplacer(
 		"’", "'", "‘", "'", "ʼ", "'", "´", "'", "`", "'",
@@ -1235,11 +1473,6 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	type trackIdx struct {
-		id       int64
-		relLower string
-		base     string
-	}
 	rows, err := s.DB.Query(`
 		SELECT t.id, t.file_path, t.title, ar.name
 		FROM tracks t
@@ -1249,8 +1482,8 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	var allTracks []trackIdx
 	byRel := map[string]int64{}
+	bySuffix := map[string]int64{} // index de suffixes par segments (G9, anti-quadratique)
 	byBase := map[string]int64{}
 	byMeta := map[string]int64{}
 	for rows.Next() {
@@ -1267,7 +1500,11 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		base := strings.ToLower(filepath.Base(strings.ReplaceAll(fp, "\\", "/")))
-		allTracks = append(allTracks, trackIdx{id: id, relLower: rel, base: base})
+		for _, seg := range pathSuffixKeys(rel) {
+			if _, exists := bySuffix[seg]; !exists {
+				bySuffix[seg] = id
+			}
+		}
 		byRel[rel] = id
 		byRel[normFull] = id
 		if _, exists := byBase[base]; !exists {
@@ -1314,6 +1551,11 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
 		}
 
 		totalEntries++
+		// G9 : plafond d'entrées pour un import M3U.
+		if totalEntries > maxM3UEntries {
+			http.Error(w, "playlist m3u trop grande (20000 entrées max)", http.StatusRequestEntityTooLarge)
+			return
+		}
 		cleanPath := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(line, "\\", "/"), "./"))
 		var foundID int64
 
@@ -1321,9 +1563,9 @@ func (s *Server) handleImportPlaylist(w http.ResponseWriter, r *http.Request) {
 			foundID = id
 		}
 		if foundID == 0 {
-			for _, ti := range allTracks {
-				if strings.HasSuffix(cleanPath, "/"+ti.relLower) || strings.HasSuffix(ti.relLower, "/"+cleanPath) {
-					foundID = ti.id
+			for _, suffix := range pathSuffixKeys(cleanPath) {
+				if id, ok := bySuffix[suffix]; ok {
+					foundID = id
 					break
 				}
 			}
@@ -1472,6 +1714,12 @@ func (s *Server) handleSaveScrobbleSettings(w http.ResponseWriter, r *http.Reque
 	if endpoint == "" {
 		endpoint = "https://api.listenbrainz.org"
 	}
+	// G3 : une URL de scrobbling personnalisée doit être en https, sinon le
+	// serveur pourrait être utilisé comme sonde vers le réseau interne.
+	if !strings.HasPrefix(endpoint, "https://") {
+		http.Error(w, "endpoint scrobbling : https obligatoire", 400)
+		return
+	}
 	token := strings.TrimSpace(body.Token)
 	if token == "" {
 		_ = s.DB.QueryRow(`SELECT token FROM user_scrobble_settings WHERE user_id = ?`, uid).Scan(&token)
@@ -1525,6 +1773,10 @@ func (s *Server) scrobbleTrack(uid, tid int64) {
 	if base == "" {
 		base = "https://api.listenbrainz.org"
 	}
+	// G3 : jamais de scrobbling vers autre chose que du https.
+	if !strings.HasPrefix(base, "https://") {
+		return
+	}
 	targetURL := base + "/1/submit-listens"
 	if provider == "maloja" && !strings.Contains(base, "/apis/listenbrainz") {
 		targetURL = base + "/apis/listenbrainz/1/submit-listens"
@@ -1560,9 +1812,10 @@ func (s *Server) scrobbleTrack(uid, tid int64) {
 	req.Header.Set("Authorization", "Token "+strings.TrimSpace(token))
 	req.Header.Set("User-Agent", version.UserAgent())
 
-	client := &http.Client{Timeout: 6 * time.Second}
+	client := outboundClientFactory(6 * time.Second)
 	resp, err := client.Do(req)
 	if err == nil && resp != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 	}
 }

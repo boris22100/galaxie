@@ -17,6 +17,11 @@ func TestPublicShareLifecycle(t *testing.T) {
 	}
 	defer database.Close()
 
+	// Migration v3 : FK shares/playlists -> users.
+	if _, err := database.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+
 	if _, err := database.Exec(`INSERT INTO artists(id, name, sort_name) VALUES(1, 'Nine Inch Nails', 'nine inch nails')`); err != nil {
 		t.Fatalf("insert artist: %v", err)
 	}
