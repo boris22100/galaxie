@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -102,22 +103,76 @@ func (s *Service) purgeExpiredRates() {
 	s.rateMu.Unlock()
 }
 
-func (s *Service) allowLogin(r *http.Request) bool {
-	var ip string
-	if os.Getenv("GALAXIE_TRUST_PROXY") == "1" {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			ip = strings.TrimSpace(strings.Split(xff, ",")[0])
-		}
-	}
-	if ip == "" {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err == nil {
-			ip = host
-		} else {
-			ip = r.RemoteAddr
-		}
-	}
+var (
+	trustedProxyOnce sync.Once
+	trustedProxies   []*net.IPNet
+)
 
+func parseTrustedProxies() []*net.IPNet {
+	trustedProxyOnce.Do(func() {
+		raw := os.Getenv("GALAXIE_TRUSTED_PROXIES")
+		for _, cidr := range strings.Split(raw, ",") {
+			cidr = strings.TrimSpace(cidr)
+			if cidr == "" {
+				continue
+			}
+			if _, ipnet, err := net.ParseCIDR(cidr); err == nil {
+				trustedProxies = append(trustedProxies, ipnet)
+			}
+		}
+	})
+	return trustedProxies
+}
+
+func isTrustedProxy(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	for _, n := range parseTrustedProxies() {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP détermine l'adresse réelle du client (G8). Sans
+// GALAXIE_TRUST_PROXY=1, seule RemoteAddr compte : un client ne peut pas
+// forger X-Forwarded-For pour contourner la limite. Avec, on ne remonte
+// X-Forwarded-For de droite à gauche que tant que l'adresse est un proxy de
+// confiance (GALAXIE_TRUSTED_PROXIES, CIDR), et on garde la première
+// adresse non fiable en partant de la droite.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if os.Getenv("GALAXIE_TRUST_PROXY") != "1" {
+		return host
+	}
+	if !isTrustedProxy(net.ParseIP(host)) {
+		return host
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			cand := net.ParseIP(strings.TrimSpace(parts[i]))
+			if cand == nil {
+				break
+			}
+			if isTrustedProxy(cand) {
+				continue
+			}
+			return cand.String()
+		}
+	}
+	return host
+}
+
+// allowLogin applique la limite de connexion par IP ET par nom d'utilisateur
+// (G8), sur 1 minute glissante.
+func (s *Service) allowLogin(r *http.Request, username string) bool {
+	ip := clientIP(r)
 	now := time.Now()
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
@@ -130,15 +185,22 @@ func (s *Service) allowLogin(r *http.Request) bool {
 		}
 	}
 
-	e, ok := s.loginRates[ip]
-	if !ok || now.After(e.reset) {
-		s.loginRates[ip] = &rateEntry{count: 1, reset: now.Add(loginWindow)}
-		return true
+	keys := []string{"ip:" + ip}
+	if username != "" {
+		keys = append(keys, "user:"+strings.ToLower(username))
 	}
-	if e.count >= loginMaxReq {
-		return false
+	for _, k := range keys {
+		if e, ok := s.loginRates[k]; ok && !now.After(e.reset) && e.count >= loginMaxReq {
+			return false
+		}
 	}
-	e.count++
+	for _, k := range keys {
+		if e, ok := s.loginRates[k]; ok && !now.After(e.reset) {
+			e.count++
+		} else {
+			s.loginRates[k] = &rateEntry{count: 1, reset: now.Add(loginWindow)}
+		}
+	}
 	return true
 }
 
@@ -188,21 +250,29 @@ func isMediaRoute(path string) bool {
 }
 
 func extractToken(r *http.Request) string {
+	tok, _ := extractTokenSource(r)
+	return tok
+}
+
+// extractTokenSource renvoie le token et sa source : "bearer", "query" ou
+// "cookie". Nécessaire pour appliquer le contrôle d'Origin uniquement aux
+// requêtes authentifiées par cookie (recommandation 3).
+func extractTokenSource(r *http.Request) (token, source string) {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		if tok := strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")); tok != "" {
-			return tok
+			return tok, "bearer"
 		}
 	}
 	// Query token autorisé uniquement pour les flux médias (<audio> / <img> cross-origin)
 	if isMediaRoute(r.URL.Path) {
 		if tok := strings.TrimSpace(r.URL.Query().Get("token")); tok != "" {
-			return tok
+			return tok, "query"
 		}
 	}
 	if c, err := r.Cookie(cookieName); err == nil && c.Value != "" {
-		return c.Value
+		return c.Value, "cookie"
 	}
-	return ""
+	return "", ""
 }
 
 func (s *Service) userCount() int {
@@ -339,6 +409,20 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// Recommandation 3 : SameSite=Lax ne protège pas des sous-domaines
+		// voisins. Toute mutation authentifiée par cookie doit présenter une
+		// Origin de confiance (liste blanche CORS ou même origine) ou un
+		// contexte same-site (Sec-Fetch-Site). Les clients Bearer (Tauri)
+		// ne sont pas concernés.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if _, src := extractTokenSource(r); src == "cookie" && !s.trustedMutationRequest(r) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "origin non autorisée"})
+				return
+			}
+		}
+
 		if (strings.HasPrefix(p, "/api/v1/admin/") || strings.HasPrefix(p, "/api/v1/auth/users")) && user.Role != "admin" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
@@ -349,6 +433,27 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), userCtxKey, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// trustedMutationRequest valide l'Origin d'une mutation authentifiée par
+// cookie : liste blanche CORS, même origine que la requête, ou à défaut un
+// contexte navigateur same-site/none (requêtes sans Origin).
+func (s *Service) trustedMutationRequest(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "same-site", "none":
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	if s.corsOrigins[origin] {
+		return true
+	}
+	if u, err := url.Parse(origin); err == nil {
+		return u.Host == r.Host
+	}
+	return false
 }
 
 func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -362,6 +467,15 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
+	// G5 : secret d'amorçage optionnel. Si GALAXIE_SETUP_SECRET est défini,
+	// la création du premier admin l'exige (comparaison constant-time).
+	if secret := os.Getenv("GALAXIE_SETUP_SECRET"); secret != "" {
+		provided := r.Header.Get("X-Setup-Secret")
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
+			http.Error(w, "secret d'amorçage requis", http.StatusForbidden)
+			return
+		}
+	}
 	if s.userCount() > 0 {
 		http.Error(w, "already configured", http.StatusForbidden)
 		return
@@ -384,9 +498,20 @@ func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "hash error", http.StatusInternalServerError)
 		return
 	}
-	res, err := s.DB.Exec(`INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')`, username, hash)
+	// G5 : insertion atomique conditionnée à l'absence totale d'utilisateurs.
+	// Un appel concurrent ne peut pas créer un second admin : soit RowsAffected
+	// vaut 1 (premier arrivé), soit 0 (refusé).
+	res, err := s.DB.Exec(`
+		INSERT INTO users (username, password_hash, role)
+		SELECT ?, ?, 'admin' WHERE NOT EXISTS (SELECT 1 FROM users)
+	`, username, hash)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		http.Error(w, "already configured", http.StatusForbidden)
 		return
 	}
 	uid, _ := res.LastInsertId()
@@ -404,16 +529,18 @@ func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.allowLogin(r) {
-		http.Error(w, "trop de tentatives, réessaie dans une minute", http.StatusTooManyRequests)
-		return
-	}
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	// G8 : le comptage se fait après décodage du body, pour clé aussi sur
+	// le nom d'utilisateur tenté (pas seulement l'IP).
+	if !s.allowLogin(r, strings.TrimSpace(body.Username)) {
+		http.Error(w, "trop de tentatives, réessaie dans une minute", http.StatusTooManyRequests)
 		return
 	}
 	var u User

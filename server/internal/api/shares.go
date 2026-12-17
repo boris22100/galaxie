@@ -54,6 +54,25 @@ func (s *Server) resolveValidShare(token string) (kind string, targetID int64, u
 			return "", 0, 0, expiresAt, sql.ErrNoRows
 		}
 	}
+	// G6 : un partage ne doit pas survivre à sa cible. Si la playlist a été
+	// supprimée (ou réattribuée à un autre utilisateur), ou si l'album a
+	// disparu, on supprime le partage au lieu d'afficher un contenu erroné.
+	targetExists := false
+	if kind == "playlist" {
+		var owner int64
+		if e := s.DB.QueryRow(`SELECT user_id FROM playlists WHERE id = ?`, targetID).Scan(&owner); e == nil {
+			targetExists = owner == userID
+		}
+	} else if kind == "album" {
+		var one int
+		if e := s.DB.QueryRow(`SELECT 1 FROM albums WHERE id = ?`, targetID).Scan(&one); e == nil {
+			targetExists = true
+		}
+	}
+	if !targetExists {
+		_, _ = s.DB.Exec(`DELETE FROM shares WHERE token = ?`, token)
+		return "", 0, 0, expiresAt, sql.ErrNoRows
+	}
 	return kind, targetID, userID, expiresAt, nil
 }
 
@@ -127,7 +146,8 @@ func (s *Server) loadSharedContent(kind string, targetID int64) (title string, s
 
 func (s *Server) handleListShares(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
-	rows, err := s.DB.Query(`
+	ctx := r.Context()
+	rows, err := s.DB.QueryContext(ctx, `
 		SELECT token, kind, target_id, COALESCE(expires_at, ''), created_at
 		FROM shares
 		WHERE user_id = ?
@@ -136,8 +156,10 @@ func (s *Server) handleListShares(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	defer rows.Close()
-
+	// G2 : lire toutes les lignes puis fermer le curseur AVANT les requêtes
+	// secondaires de titres. Sinon, une dizaine d'appels simultanés gardent
+	// une connexion ouverte chacun et épuisent le pool SQLite : le serveur
+	// se fige jusqu'au redémarrage.
 	res := []ShareDTO{}
 	for rows.Next() {
 		var sh ShareDTO
@@ -145,19 +167,24 @@ func (s *Server) handleListShares(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if sh.ExpiresAt != "" {
-			if t, err := time.Parse(time.RFC3339, sh.ExpiresAt); err == nil && time.Now().After(t) {
+			if t, perr := time.Parse(time.RFC3339, sh.ExpiresAt); perr == nil && time.Now().After(t) {
 				continue
 			}
 		}
+		res = append(res, sh)
+	}
+	rows.Close()
+
+	for i := range res {
+		sh := &res[i]
 		if sh.Kind == "album" {
-			_ = s.DB.QueryRow(`SELECT title FROM albums WHERE id = ?`, sh.TargetID).Scan(&sh.Title)
+			_ = s.DB.QueryRowContext(ctx, `SELECT title FROM albums WHERE id = ?`, sh.TargetID).Scan(&sh.Title)
 		} else if sh.Kind == "playlist" {
-			_ = s.DB.QueryRow(`SELECT name FROM playlists WHERE id = ?`, sh.TargetID).Scan(&sh.Title)
+			_ = s.DB.QueryRowContext(ctx, `SELECT name FROM playlists WHERE id = ?`, sh.TargetID).Scan(&sh.Title)
 		}
 		if sh.Title == "" {
 			sh.Title = fmt.Sprintf("%s #%d", sh.Kind, sh.TargetID)
 		}
-		res = append(res, sh)
 	}
 	writeJSON(w, res)
 }
@@ -271,6 +298,12 @@ func (s *Server) handlePublicShareStream(w http.ResponseWriter, r *http.Request)
 			WHERE pt.playlist_id = ? AND t.id = ?`, targetID, trackID).Scan(&filePath)
 	}
 	if err != nil || filePath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	// G4 : même via un partage public, ne jamais servir un fichier dont le
+	// chemin réel sort de la bibliothèque (symlink vers /data/galaxie.db…).
+	if !s.safeFilePath(filePath) {
 		http.NotFound(w, r)
 		return
 	}

@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/boris22100/galaxie/internal/storage"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -184,11 +186,15 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 		return nil
 	}
 
-	var walkErr error
+	var walkErrs []error
 	if storage.IsS3Enabled() {
 		objs, err := storage.ListObjects(context.Background())
 		if err != nil {
-			walkErr = err
+			// G1 : un échec du listage S3 ne doit JAMAIS déclencher la purge
+			// (seen resterait vide et toutes les pistes seraient supprimées).
+			walkErrs = append(walkErrs, fmt.Errorf("listage S3: %w", err))
+			log.Printf("Scan : listage S3 en échec, purge de pistes désactivée pour ce scan : %v", err)
+			objs = nil
 		} else {
 			for _, obj := range objs {
 				name := filepath.Base(obj.Key)
@@ -211,8 +217,19 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 		}
 	} else {
-		walkErr = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		walkErr := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				// G1 : on ne traverse plus l'erreur en silence — on la collecte, on
+				// continue le parcours, mais toute erreur interdira la purge.
+				walkErrs = append(walkErrs, fmt.Errorf("parcours %s: %w", path, err))
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			// G4 : uniquement des fichiers réguliers — les liens symboliques sont
+			// exclus pour ne jamais indexer (puis servir) un fichier hors bibliothèque.
+			if !d.Type().IsRegular() {
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(d.Name()))
@@ -221,16 +238,42 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 			}
 			info, err := d.Info()
 			if err != nil {
+				walkErrs = append(walkErrs, fmt.Errorf("stat %s: %w", path, err))
 				return nil
 			}
 			return processEntry(path, path, d.Name(), ext, info.Size(), info.ModTime().Unix())
 		})
+		if walkErr != nil {
+			walkErrs = append(walkErrs, walkErr)
+		}
 	}
 
-	// Nettoyage des pistes supprimées et des albums/artistes orphelins
+	var walkErr error
+	// G1 : purge de pistes supprimées — uniquement si le parcours est complet
+	// (aucune erreur), et plafonnée pour éviter une perte massive.
 	removed := 0
-	for oldPath := range existing {
-		if !seen[oldPath] {
+	if len(walkErrs) > 0 {
+		walkErr = errors.Join(walkErrs...)
+		log.Printf("Scan : purge de pistes ignorée (erreur de parcours : %v)", walkErr)
+	} else if len(existing) > 0 && len(seen) == 0 {
+		// G1 : bibliothèque vide ou non montée alors que la base contient des
+		// pistes — très probablement un volume non monté : on ne supprime rien.
+		log.Printf("Scan : purge ignorée, aucune piste vue alors que la base en contient %d (volume non monté ?)", len(existing))
+	} else {
+		// G1 : plafond — au-delà de la moitié de la bibliothèque, une suppression
+		// en un seul scan est considérée comme suspecte et refusée.
+		maxRemovals := len(existing) / 2
+		if maxRemovals < 1 {
+			maxRemovals = 1
+		}
+		for oldPath := range existing {
+			if seen[oldPath] {
+				continue
+			}
+			if removed >= maxRemovals {
+				log.Printf("Scan : plafond de suppression atteint (%d/%d pistes), le reste sera supprimé au scan suivant", maxRemovals, len(existing))
+				break
+			}
 			if _, err := conn.Exec(`DELETE FROM tracks WHERE file_path = ?`, oldPath); err == nil {
 				removed++
 			}
@@ -238,7 +281,10 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 	}
 	deduplicateLibrary(conn)
 	conn.Exec(`DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)`)
-	conn.Exec(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)`)
+	// G12 : conserver les artistes encore référencés directement par des pistes
+	// (ex. artiste modifié manuellement sur une piste) pour éviter leur
+	// suppression en cascade au scan suivant.
+	conn.Exec(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums) AND id NOT IN (SELECT DISTINCT artist_id FROM tracks)`)
 	if removed > 0 {
 		statusMu.Lock()
 		current.Removed = removed
@@ -386,6 +432,14 @@ func probeFile(path, rootDir, fileName string) (artist, album, genre, title stri
 	return
 }
 
+// OnlineMetadataEnabled indique si le serveur est autorisé à contacter des
+// services tiers (Deezer, MusicBrainz, Cover Art Archive, LRCLIB) pour
+// récupérer pochettes, portraits et paroles manquants. Désactivable avec
+// GALAXIE_ONLINE_METADATA=0 (documenté dans SECURITY.md).
+func OnlineMetadataEnabled() bool {
+	return os.Getenv("GALAXIE_ONLINE_METADATA") != "0"
+}
+
 func ensureArtistImage(artist, coversDir string, tried map[string]bool) string {
 	if artist == "" || artist == "Artiste inconnu" {
 		return ""
@@ -402,6 +456,9 @@ func ensureArtistImage(artist, coversDir string, tried map[string]bool) string {
 		return ""
 	}
 	tried[key] = true
+	if !OnlineMetadataEnabled() {
+		return ""
+	}
 
 	// API publique Deezer (portraits d'artistes sans clé)
 	resp, err := httpClient.Get("https://api.deezer.com/search/artist?q=" + url.QueryEscape(artist) + "&limit=1")
@@ -459,7 +516,7 @@ func ensureCover(trackPath, coversDir, key, artist, album string, triedOnline ma
 		os.Remove(dest)
 	}
 
-	if !triedOnline[key] && artist != "Artiste inconnu" && album != "Album inconnu" {
+	if !triedOnline[key] && artist != "Artiste inconnu" && album != "Album inconnu" && OnlineMetadataEnabled() {
 		triedOnline[key] = true
 		if downloadDeezerAlbumCover(artist, album, dest) || downloadCoverArt(artist, album, dest) {
 			return hash

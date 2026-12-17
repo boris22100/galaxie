@@ -21,6 +21,11 @@ func TestPlaylistLifecycleAndCacheHelpers(t *testing.T) {
 	}
 	defer conn.Close()
 
+	// Migration v3 : FK playlists -> users.
+	if _, err := conn.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+
 	resArt, err := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('Test Artist', 'Test Artist')`)
 	if err != nil {
 		t.Fatalf("insert artist: %v", err)
