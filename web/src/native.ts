@@ -68,6 +68,17 @@ export function syncAndroidMedia(track?: Track, playing?: boolean) {
   setTimeout(bindAudioSync, 1500);
 })();
 
+// Filet de sécurité v1.1.1 : quand la page passe en arrière-plan (Android),
+// re-synchroniser le service média natif pour garantir que le foreground
+// service est bien actif avant la mise en arrière-plan, sinon l'audio
+// peut être coupé.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  try {
+    syncAndroidMedia(undefined, undefined);
+  } catch {}
+});
+
 window.addEventListener('galaxie-android-media', (ev: Event) => {
   const act = (ev as CustomEvent<string>).detail;
   if (act === 'play-pause') document.getElementById('btn-player-play')?.click();
