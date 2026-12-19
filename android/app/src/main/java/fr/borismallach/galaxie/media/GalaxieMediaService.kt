@@ -11,15 +11,18 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import fr.borismallach.galaxie.data.GalaxieApi
 import fr.borismallach.galaxie.data.TrackDto
@@ -73,7 +76,15 @@ class GalaxieMediaService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        val bitmapLoader = CacheBitmapLoader(
+            DataSourceBitmapLoader(
+                MoreExecutors.listeningDecorator(ioExecutor),
+                upstreamFactory
+            )
+        )
+
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, LibraryCallback())
+            .setBitmapLoader(bitmapLoader)
             .build()
     }
 
