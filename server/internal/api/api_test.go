@@ -36,7 +36,7 @@ func TestAPIv072TracksGenresYearsM3U8AndAlbumEdit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert track: %v", err)
 	}
-	trID, _ := res.LastInsertId()
+	_, _ := res.LastInsertId()
 
 	srv := &Server{DB: conn, MusicDir: "/music"}
 	mux := http.NewServeMux()
@@ -120,7 +120,7 @@ func TestAPIv073SmartPlaylistsAndStats(t *testing.T) {
 		INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth)
 		VALUES (?, ?, 'Scared of Fear', 1, 1, 265000, '/music/Pearl Jam/Dark Matter/01.flac', 1000, 1000, 'flac', 96000, 24)
 	`, alID, arID)
-	trID, _ := res.LastInsertId()
+	_, _ := res.LastInsertId()
 
 	srv := &Server{DB: conn, MusicDir: "/music"}
 	mux := http.NewServeMux()
