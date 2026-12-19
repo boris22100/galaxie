@@ -78,15 +78,22 @@ jobs:
           import android.app.NotificationManager
           import android.app.PendingIntent
           import android.app.Service
+          import android.content.Context
           import android.content.Intent
           import android.content.pm.ServiceInfo
           import android.graphics.Bitmap
           import android.graphics.BitmapFactory
+          import android.media.AudioAttributes
+          import android.media.AudioFocusRequest
+          import android.media.AudioManager
           import android.media.MediaMetadata
           import android.media.session.MediaSession
           import android.media.session.PlaybackState
+          import android.net.wifi.WifiManager
           import android.os.Build
+          import android.os.Handler
           import android.os.IBinder
+          import android.os.Looper
           import android.os.PowerManager
           import java.net.HttpURLConnection
           import java.net.URL
@@ -95,6 +102,11 @@ jobs:
           class MediaPlaybackService : Service() {
             private var mediaSession: MediaSession? = null
             private var wakeLock: PowerManager.WakeLock? = null
+            private var wifiLock: WifiManager.WifiLock? = null
+            private var audioManager: AudioManager? = null
+            private var audioFocusRequest: AudioFocusRequest? = null
+            private val mainHandler = Handler(Looper.getMainLooper())
+            private var isForegroundStarted: Boolean = false
             private var lastCoverUrl: String = ""
             private var cachedCover: Bitmap? = null
 
@@ -107,18 +119,36 @@ jobs:
               const val ACTION_PREV = "fr.borismallach.galaxie.PREV"
               var onMediaAction: ((String) -> Unit)? = null
               @Volatile var isPlayingNow: Boolean = false
+              @Volatile var instance: MediaPlaybackService? = null
             }
 
             override fun onCreate() {
               super.onCreate()
+              instance = this
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = getSystemService(NotificationManager::class.java)
                 val ch = NotificationChannel(CHANNEL_ID, "Lecture Galaxie", NotificationManager.IMPORTANCE_LOW)
                 ch.setShowBadge(false)
+                ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 nm.createNotificationChannel(ch)
               }
               val pm = getSystemService(POWER_SERVICE) as PowerManager
-              wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Galaxie::AudioPlayback")
+              wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Galaxie::AudioPlayback").apply {
+                setReferenceCounted(false)
+              }
+              val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+              if (wm != null) {
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                  WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                  @Suppress("DEPRECATION")
+                  WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "Galaxie::WifiPlayback").apply {
+                  setReferenceCounted(false)
+                }
+              }
+              audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
               mediaSession = MediaSession(this, "GalaxieMediaSession").apply {
                 setCallback(object : MediaSession.Callback() {
                   override fun onPlay() { onMediaAction?.invoke("play-pause") }
@@ -127,6 +157,67 @@ jobs:
                   override fun onSkipToPrevious() { onMediaAction?.invoke("prev") }
                 })
                 isActive = true
+              }
+            }
+
+            private fun requestAudioFocus() {
+              val am = audioManager ?: return
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                  val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                  audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener { focusChange ->
+                      if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                        onMediaAction?.invoke("play-pause")
+                      }
+                    }
+                    .build()
+                }
+                audioFocusRequest?.let { am.requestAudioFocus(it) }
+              } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+              }
+            }
+
+            fun applyMediaUpdate(title: String, artist: String, coverUrl: String, playing: Boolean) {
+              mainHandler.post {
+                isPlayingNow = playing
+                if (playing) {
+                  requestAudioFocus()
+                  if (wakeLock?.isHeld == false) wakeLock?.acquire(6 * 60 * 60 * 1000L)
+                  if (wifiLock?.isHeld == false) wifiLock?.acquire()
+                } else {
+                  if (wakeLock?.isHeld == true) wakeLock?.release()
+                  if (wifiLock?.isHeld == true) wifiLock?.release()
+                }
+
+                updateSessionAndNotif(title, artist, playing, cachedCover)
+
+                if (coverUrl.isNotEmpty() && coverUrl != lastCoverUrl) {
+                  lastCoverUrl = coverUrl
+                  thread {
+                    try {
+                      val conn = URL(coverUrl).openConnection() as HttpURLConnection
+                      conn.connectTimeout = 4000
+                      conn.readTimeout = 4000
+                      conn.inputStream.use { stream ->
+                        val bmp = BitmapFactory.decodeStream(stream)
+                        if (bmp != null) {
+                          cachedCover = bmp
+                          mainHandler.post {
+                            updateSessionAndNotif(title, artist, isPlayingNow, bmp)
+                          }
+                        }
+                      }
+                    } catch (_: Exception) {}
+                  }
+                }
               }
             }
 
@@ -140,33 +231,7 @@ jobs:
               val artist = intent?.getStringExtra("artist") ?: ""
               val coverUrl = intent?.getStringExtra("coverUrl") ?: ""
               val playing = intent?.getBooleanExtra("playing", true) ?: true
-              isPlayingNow = playing
-
-              if (playing) {
-                if (wakeLock?.isHeld == false) wakeLock?.acquire(6 * 60 * 60 * 1000L)
-              } else {
-                if (wakeLock?.isHeld == true) wakeLock?.release()
-              }
-
-              updateSessionAndNotif(title, artist, playing, cachedCover)
-
-              if (coverUrl.isNotEmpty() && coverUrl != lastCoverUrl) {
-                lastCoverUrl = coverUrl
-                thread {
-                  try {
-                    val conn = URL(coverUrl).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 4000
-                    conn.readTimeout = 4000
-                    conn.inputStream.use { stream ->
-                      val bmp = BitmapFactory.decodeStream(stream)
-                      if (bmp != null) {
-                        cachedCover = bmp
-                        updateSessionAndNotif(title, artist, isPlayingNow, bmp)
-                      }
-                    }
-                  } catch (_: Exception) {}
-                }
-              }
+              applyMediaUpdate(title, artist, coverUrl, playing)
               return START_STICKY
             }
 
@@ -182,9 +247,14 @@ jobs:
                   PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
                   PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 )
-                .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setState(
+                  if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                  PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                  if (playing) 1f else 0f
+                )
                 .build()
               mediaSession?.setPlaybackState(state)
+              mediaSession?.isActive = true
 
               val meta = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
@@ -203,12 +273,14 @@ jobs:
                 Notification.Builder(this)
               }
 
+              val smallIcon = if (playing) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
               builder
                 .setContentTitle(title)
                 .setContentText(artist)
-                .setSmallIcon(applicationInfo.icon)
+                .setSmallIcon(smallIcon)
                 .setContentIntent(contentPi)
                 .setOngoing(playing)
+                .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Précédent", actionIntent(ACTION_PREV, 1)).build())
                 .addAction(Notification.Action.Builder(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Lecture", actionIntent(ACTION_PLAY_PAUSE, 2)).build())
@@ -220,15 +292,27 @@ jobs:
               }
 
               val notif = builder.build()
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+              if (!isForegroundStarted || playing) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                  startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                } else {
+                  startForeground(NOTIF_ID, notif)
+                }
+                isForegroundStarted = true
               } else {
-                startForeground(NOTIF_ID, notif)
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.notify(NOTIF_ID, notif)
               }
             }
 
             override fun onDestroy() {
+              instance = null
+              isForegroundStarted = false
               if (wakeLock?.isHeld == true) wakeLock?.release()
+              if (wifiLock?.isHeld == true) wifiLock?.release()
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+              }
               mediaSession?.release()
               super.onDestroy()
             }
@@ -262,6 +346,11 @@ jobs:
             inner class GalaxieMediaBridge {
               @JavascriptInterface
               fun updateMedia(title: String, artist: String, coverUrl: String, playing: Boolean) {
+                val running = MediaPlaybackService.instance
+                if (running != null) {
+                  running.applyMediaUpdate(title, artist, coverUrl, playing)
+                  return
+                }
                 val i = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
                   action = MediaPlaybackService.ACTION_UPDATE
                   putExtra("title", title)
@@ -269,11 +358,13 @@ jobs:
                   putExtra("coverUrl", coverUrl)
                   putExtra("playing", playing)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                  startForegroundService(i)
-                } else {
-                  startService(i)
-                }
+                try {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(i)
+                  } else {
+                    startService(i)
+                  }
+                } catch (_: Exception) {}
               }
             }
 
@@ -301,11 +392,6 @@ jobs:
               }
             }
 
-            // v1.1.1 : empêter la mise en pause du WebView quand une lecture
-            // est en cours. En arrière-plan, l'activité traverse onPause()
-            // PUIS onStop(), et wry peut re-pause le WebView de façon
-            // asynchrone : on ré-arme le WebView à chaque étape et on
-            // re-planifie un resume différé qui bat ces callbacks.
             private fun keepWebViewAwake() {
               webViewRef?.get()?.let { wv ->
                 wv.onResume()

@@ -1,5 +1,15 @@
 import type { Track } from './types';
 
+function clickMediaButton(ids: string[]) {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.click();
+      return;
+    }
+  }
+}
+
 // --- v0.8.3 : Intégration native Tauri (Tray, raccourcis média globaux, notifications) ---
 (() => {
   const tauri = (window as any).__TAURI__;
@@ -7,11 +17,11 @@ import type { Track } from './types';
   tauri.event.listen('galaxie://media-action', (ev: { payload?: string }) => {
     const act = ev.payload;
     if (act === 'play-pause') {
-      document.getElementById('btn-player-play')?.click();
+      clickMediaButton(['btn-player-play', 'btn-play']);
     } else if (act === 'next') {
-      document.getElementById('btn-player-next')?.click();
+      clickMediaButton(['btn-player-next', 'btn-next']);
     } else if (act === 'prev') {
-      document.getElementById('btn-player-prev')?.click();
+      clickMediaButton(['btn-player-prev', 'btn-prev']);
     }
   });
 })();
@@ -25,19 +35,46 @@ export function notifyNativeTrack(track: Track) {
   invoke('notify_track', { title: track.title, artist: `${track.artist} — ${track.album}` }).catch(() => {});
 }
 
-
-
-// --- v0.8.5 : Pont Android MediaSession (Foreground Service & écran verrouillé) ---
+// --- v1.1.2 : Pont Android MediaSession (Foreground Service, AudioFocus & écran verrouillé) ---
+let lastSyncedTitle = '';
+let lastSyncedArtist = '';
 let lastSyncedCoverUrl = '';
+let lastSyncedPlaying = false;
+
 export function syncAndroidMedia(track?: Track, playing?: boolean) {
-  const title = track?.title || (document.getElementById('player-title')?.textContent ?? 'Galaxie');
-  const artist = track ? `${track.artist} — ${track.album}` : (document.getElementById('player-artist')?.textContent ?? '');
-  const isPlaying = typeof playing === 'boolean' ? playing : !document.querySelector('audio')?.paused;
-  if (track?.album_id) {
+  const domTitle =
+    document.getElementById('now-playing-title')?.textContent?.trim() ||
+    document.getElementById('player-title')?.textContent?.trim() ||
+    '';
+  const domArtist =
+    document.getElementById('now-playing-artist')?.textContent?.trim() ||
+    document.getElementById('player-artist')?.textContent?.trim() ||
+    '';
+
+  const title = track?.title || domTitle || lastSyncedTitle || 'Galaxie';
+  const artist = track
+    ? `${track.artist} — ${track.album}`
+    : (domArtist || lastSyncedArtist || '');
+
+  if (title && title !== 'Galaxie') lastSyncedTitle = title;
+  if (artist) lastSyncedArtist = artist;
+
+  if (typeof playing === 'boolean') {
+    lastSyncedPlaying = playing;
+  } else {
+    const aud = document.querySelector('audio');
+    if (aud && !aud.paused) {
+      lastSyncedPlaying = true;
+    }
+  }
+
+  if (track?.cover_hash) {
+    lastSyncedCoverUrl = `${window.location.origin}/api/v1/covers/${track.cover_hash}`;
+  } else if (track?.album_id) {
     lastSyncedCoverUrl = `${window.location.origin}/api/v1/albums/${track.album_id}/cover`;
   }
 
-  // Titre fenêtre Desktop (comme Tidal dans la miniature Windows)
+  // Titre fenêtre Desktop
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (typeof invoke === 'function' && title && title !== 'Galaxie') {
     invoke('set_window_title', { title: `${title} — ${artist} · Galaxie` }).catch(() => {});
@@ -47,7 +84,7 @@ export function syncAndroidMedia(track?: Track, playing?: boolean) {
   const bridge = (window as any).GalaxieAndroid;
   if (!bridge?.updateMedia) return;
   try {
-    bridge.updateMedia(title, artist, lastSyncedCoverUrl, !!isPlaying);
+    bridge.updateMedia(title, artist, lastSyncedCoverUrl, !!lastSyncedPlaying);
   } catch {}
 }
 
@@ -58,7 +95,15 @@ export function syncAndroidMedia(track?: Track, playing?: boolean) {
     if (!aud || (aud as any).__galaxieSyncBound) return;
     (aud as any).__galaxieSyncBound = true;
     aud.addEventListener('play', () => syncAndroidMedia(undefined, true));
-    aud.addEventListener('pause', () => syncAndroidMedia(undefined, false));
+    aud.addEventListener('pause', () => {
+      // Ne pas écraser l'état si un autre deck (gapless) a pris le relais
+      setTimeout(() => {
+        const current = document.querySelector('audio');
+        if (current && current.paused && !document.hidden) {
+          syncAndroidMedia(undefined, false);
+        }
+      }, 150);
+    });
   };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bindAudioSync);
@@ -68,20 +113,18 @@ export function syncAndroidMedia(track?: Track, playing?: boolean) {
   setTimeout(bindAudioSync, 1500);
 })();
 
-// Filet de sécurité v1.1.1 : quand la page passe en arrière-plan (Android),
-// re-synchroniser le service média natif pour garantir que le foreground
-// service est bien actif avant la mise en arrière-plan, sinon l'audio
-// peut être coupé.
+// Filet de sécurité : au passage en arrière-plan, réaffirmer l'état connu
+// sans jamais basculer à false par erreur si la lecture est active.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
+  if (!document.hidden || !lastSyncedPlaying) return;
   try {
-    syncAndroidMedia(undefined, undefined);
+    syncAndroidMedia(undefined, true);
   } catch {}
 });
 
 window.addEventListener('galaxie-android-media', (ev: Event) => {
   const act = (ev as CustomEvent<string>).detail;
-  if (act === 'play-pause') document.getElementById('btn-player-play')?.click();
-  else if (act === 'next') document.getElementById('btn-player-next')?.click();
-  else if (act === 'prev') document.getElementById('btn-player-prev')?.click();
+  if (act === 'play-pause') clickMediaButton(['btn-player-play', 'btn-play']);
+  else if (act === 'next') clickMediaButton(['btn-player-next', 'btn-next']);
+  else if (act === 'prev') clickMediaButton(['btn-player-prev', 'btn-prev']);
 });
