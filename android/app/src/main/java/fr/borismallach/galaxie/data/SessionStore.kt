@@ -1,0 +1,25 @@
+package fr.borismallach.galaxie.data
+
+import android.content.Context
+
+class SessionStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("galaxie_session", Context.MODE_PRIVATE)
+
+    var serverUrl: String
+        get() = prefs.getString("server_url", "")?.trimEnd('/') ?: ""
+        set(value) = prefs.edit().putString("server_url", value.trim().trimEnd('/')).apply()
+
+    var cookieHeader: String
+        get() = prefs.getString("cookie_header", "") ?: ""
+        set(value) = prefs.edit().putString("cookie_header", value).apply()
+
+    var username: String
+        get() = prefs.getString("username", "") ?: ""
+        set(value) = prefs.edit().putString("username", value).apply()
+
+    fun isLoggedIn(): Boolean = serverUrl.isNotBlank() && cookieHeader.isNotBlank()
+
+    fun clear() {
+        prefs.edit().remove("cookie_header").remove("username").apply()
+    }
+}
