@@ -470,6 +470,7 @@ fun LibraryScreen(
                     border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .clickable { if (controller != null) showFullPlayer = true }
                 ) {

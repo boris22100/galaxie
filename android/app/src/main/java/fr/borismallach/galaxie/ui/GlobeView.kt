@@ -1,9 +1,8 @@
 package fr.borismallach.galaxie.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -52,17 +51,19 @@ fun GlobeView(
 
     var rotY by remember { mutableFloatStateOf(0f) }
     var rotX by remember { mutableFloatStateOf(0.18f) }
-    var isDragging by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var lastInteractionMs by remember { mutableLongStateOf(0L) }
 
-    // Rotation douce automatique quand l'utilisateur ne touche pas l'écran
-    LaunchedEffect(isDragging) {
-        while (!isDragging) {
-            rotY += 0.0045f
+    // Rotation douce automatique après 1.5s sans interaction
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (System.currentTimeMillis() - lastInteractionMs > 1500L) {
+                rotY += 0.004f
+            }
             delay(16L)
         }
     }
 
-    // Limiter à 60 pochettes max sur la sphère pour garder un 60fps fluide
     val displayed = remember(albums) { albums.take(60) }
     val basePoints = remember(displayed) {
         val n = displayed.size.coerceAtLeast(1)
@@ -79,21 +80,17 @@ fun GlobeView(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { isDragging = true },
-                    onDragEnd = { isDragging = false },
-                    onDragCancel = { isDragging = false },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        rotY += dragAmount.x * 0.006f
-                        rotX = (rotX - dragAmount.y * 0.006f).coerceIn(-1.2f, 1.2f)
-                    }
-                )
+                detectTransformGestures { _, pan, gestureZoom, _ ->
+                    lastInteractionMs = System.currentTimeMillis()
+                    rotY += pan.x * 0.006f
+                    rotX = (rotX - pan.y * 0.006f).coerceIn(-1.25f, 1.25f)
+                    zoom = (zoom * gestureZoom).coerceIn(0.6f, 2.2f)
+                }
             }
     ) {
         val centerX = maxWidth.value / 2f
         val centerY = maxHeight.value / 2f
-        val radius = minOf(maxWidth.value, maxHeight.value) * 0.37f
+        val radius = minOf(maxWidth.value, maxHeight.value) * 0.37f * zoom
         val cardSize = 74f
 
         val cosY = cos(rotY)
@@ -103,14 +100,13 @@ fun GlobeView(
 
         val projected = basePoints.map { (pt, album) ->
             val (bx, by, bz) = pt
-            // Rotation autour de Y puis X
             val x1 = bx * cosY - bz * sinY
             val z1 = bx * sinY + bz * cosY
             val y2 = by * cosX - z1 * sinX
             val z2 = by * sinX + z1 * cosX
 
-            val depth = (z2 + 1.5f) / 2.5f // ~0.2 à 1.0
-            val scale = 0.52f + depth * 0.65f
+            val depth = (z2 + 1.5f) / 2.5f
+            val scale = (0.52f + depth * 0.65f) * zoom.coerceIn(0.75f, 1.45f)
             val alpha = (0.28f + depth * 0.72f).coerceIn(0.25f, 1f)
 
             ProjectedAlbum(
@@ -127,7 +123,6 @@ fun GlobeView(
             Surface(
                 color = palette.pillLight,
                 shape = CircleShape,
-                border = BorderStroke(1.2.dp, if (item.z > 0.35f) palette.accent else palette.border),
                 modifier = Modifier
                     .offset(x = item.xDp.dp, y = item.yDp.dp)
                     .size(cardSize.dp)
@@ -150,7 +145,6 @@ fun GlobeView(
             }
         }
 
-        // Légende discrète en bas du globe
         Text(
             text = "FAIS TOURNER LE GLOBE · ${albums.size} ALBUMS",
             style = MaterialTheme.typography.bodySmall,

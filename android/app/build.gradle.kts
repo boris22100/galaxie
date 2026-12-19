@@ -12,8 +12,8 @@ android {
         applicationId = "fr.borismallach.galaxie"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13100
-        versionName = "1.3.1"
+        versionCode = 13200
+        versionName = "1.3.2"
     }
 
     signingConfigs {
