@@ -30,7 +30,7 @@ fn notify_track(app: tauri::AppHandle, title: String, artist: String) {
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![notify_track, set_window_title
+        .invoke_handler(tauri::generate_handler![notify_track, set_window_title,
             wasapi_exclusive::list_windows_audio_endpoints,
             wasapi_exclusive::check_wasapi_exclusive_support,]);
 

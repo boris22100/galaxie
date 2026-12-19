@@ -19,17 +19,16 @@ mod imp {
     use super::{AudioEndpointInfo, ExclusiveProbeResult};
     use std::mem;
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CoTaskMemFree, S_OK};
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Foundation::S_OK;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioClient, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator,
         MMDeviceEnumerator, AUDCLNT_SHAREMODE_EXCLUSIVE, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
         WAVE_FORMAT_PCM,
     };
-    use windows::Win32::Media::Multimedia::PKEY_Device_FriendlyName;
-    use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
-        STGM_READ,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED, STGM_READ,
     };
 
     struct ComGuard {
@@ -57,18 +56,15 @@ mod imp {
         let Ok(store) = device.OpenPropertyStore(STGM_READ) else {
             return "Périphérique audio Windows".to_string();
         };
-        let Ok(mut prop) = store.GetValue(&PKEY_Device_FriendlyName) else {
+        let Ok(prop) = store.GetValue(&PKEY_Device_FriendlyName) else {
             return "Périphérique audio Windows".to_string();
         };
-        let name = if !prop.Anonymous.Anonymous.pwszVal.is_null() {
-            prop.Anonymous.Anonymous.pwszVal
-                .to_string()
-                .unwrap_or_else(|_| "Périphérique audio Windows".to_string())
-        } else {
+        let name = prop.to_string();
+        if name.is_empty() {
             "Périphérique audio Windows".to_string()
-        };
-        let _ = PropVariantClear(&mut prop);
-        name
+        } else {
+            name
+        }
     }
 
     unsafe fn read_device_id(device: &IMMDevice) -> String {
