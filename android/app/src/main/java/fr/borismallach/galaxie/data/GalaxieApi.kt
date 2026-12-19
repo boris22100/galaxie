@@ -83,6 +83,9 @@ class GalaxieApi(context: Context) {
             if (cookie.isNotBlank()) {
                 req.header("Cookie", cookie)
             }
+            if (chain.request().method != "GET" && store.serverUrl.isNotBlank()) {
+                req.header("Origin", store.serverUrl)
+            }
             chain.proceed(req.build())
         }
         .build()
