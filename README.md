@@ -118,3 +118,13 @@ healthcheck:
   timeout: 5s
   retries: 3
 ```
+
+## 📱 Application Android native & Android Auto
+
+Galaxie dispose d'une application Android native (Kotlin, Jetpack Compose, Media3) disponible en téléchargement direct (`.apk`) dans les **GitHub Releases** :
+
+- **Globe 3D interactif** (rotation au doigt + pinch-to-zoom) et vue Grille d'albums
+- **Android Auto natif** avec navigation complète et pochettes authentifiées
+- **Lecteur dépliable façon Web** (pochette tournante, progression, favoris, aléatoire, répéter, file d'attente)
+- **Cache audio local Media3 (512 Mo)** pour une écoute fluide en mobilité
+- **Paramètres complets** : 4 thèmes (`BoWiz`, `Clever`, `Sombre`, `Clair`), qualité de streaming, minuteur de veille et scan serveur

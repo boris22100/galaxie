@@ -247,12 +247,6 @@ class GalaxieApi(context: Context) {
         )
     }
 
-    fun getLyrics(trackId: Long): String {
-        val raw = getRaw("/api/v1/tracks/$trackId/lyrics")
-        val o = JSONObject(raw)
-        return o.optString("synced", "").ifBlank { o.optString("plain", "") }
-    }
-
     fun toggleFavorite(trackId: Long) {
         postEmpty("/api/v1/tracks/$trackId/favorite")
     }

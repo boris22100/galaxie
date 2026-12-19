@@ -284,7 +284,6 @@ fun LibraryScreen(
     var currentTitle by remember { mutableStateOf("Aucune lecture") }
     var currentArtist by remember { mutableStateOf("") }
     var currentArtUri by remember { mutableStateOf<Uri?>(null) }
-    var showFullPlayer by remember { mutableStateOf(false) }
     var useGlobeView by remember { mutableStateOf(true) }
     var sleepMinutesLeft by remember { mutableIntStateOf(0) }
 
@@ -370,12 +369,6 @@ fun LibraryScreen(
         scope.launch { drawerState.close() }
     }
 
-    val spinTransition = rememberInfiniteTransition(label = "cdSpin")
-    val spinAngle by spinTransition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
-        label = "cdAngle"
-    )
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -475,75 +468,16 @@ fun LibraryScreen(
                 )
             },
             bottomBar = {
-                // Mini-lecteur flottant en pilule (cliquable -> lecteur plein écran)
-                Surface(
-                    color = palette.surface,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .clickable { if (controller != null) showFullPlayer = true }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(palette.pillLight)
-                                .border(1.5.dp, palette.border, CircleShape)
-                                .rotate(if (isPlaying) spinAngle else 0f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (currentArtUri != null) {
-                                AsyncImage(
-                                    model = currentArtUri,
-                                    imageLoader = imageLoader,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(Icons.Default.MusicNote, null, tint = palette.muted, modifier = Modifier.size(20.dp))
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.bg)
-                                    .border(1.dp, palette.border, CircleShape)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = palette.fg)
-                            if (currentArtist.isNotBlank()) {
-                                Text(currentArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                            }
-                        }
-                        IconButton(onClick = { controller?.seekToPrevious() }) {
-                            Icon(Icons.Default.SkipPrevious, "Précédent", tint = palette.fg)
-                        }
-                        Surface(
-                            color = palette.pillDark,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clickable { if (controller?.isPlaying == true) controller.pause() else controller?.play() }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Lecture / Pause", tint = palette.pillDarkFg)
-                            }
-                        }
-                        IconButton(onClick = { controller?.seekToNext() }) {
-                            Icon(Icons.Default.SkipNext, "Suivant", tint = palette.fg)
-                        }
-                    }
-                }
+                WebStylePlayerBar(
+                    api = api,
+                    controller = controller,
+                    imageLoader = imageLoader,
+                    palette = palette,
+                    isPlaying = isPlaying,
+                    title = currentTitle,
+                    artist = currentArtist,
+                    artUri = currentArtUri
+                )
             }
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -675,19 +609,7 @@ fun LibraryScreen(
         }
     }
 
-    if (showFullPlayer && controller != null) {
-        FullPlayerSheet(
-            api = api,
-            controller = controller,
-            imageLoader = imageLoader,
-            palette = palette,
-            isPlaying = isPlaying,
-            title = currentTitle,
-            artist = currentArtist,
-            artUri = currentArtUri,
-            onDismiss = { showFullPlayer = false }
-        )
-    }
+
 }
 
 @Composable

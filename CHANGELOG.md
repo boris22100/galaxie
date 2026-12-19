@@ -4,6 +4,23 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.3.7] - 2026-12-19
+
+### Ajouté
+- **Application Android native (Kotlin, Jetpack Compose, Media3)** :
+  - **Android Auto natif** (`MediaLibraryService`) : navigation complète en voiture (Albums, Artistes, Genres, Playlists, Playlists intelligentes, Favoris, Écoutés récemment, Aléatoire) et pochettes authentifiées sur la notification, l'écran de verrouillage et l'écran voiture.
+  - **Globe 3D tactile natif** : sphère de Fibonacci interactive avec rotation au doigt, pinch-to-zoom sur toute la surface et bascule vers la vue Grille.
+  - **Lecteur audio façon Web** : barre flottante en pilule dépliable en carte complète (pochette tournante, compteur écoulé/restant, barre de progression, favori, aléatoire, répéter, file d'attente).
+  - **Paramètres complets** : choix du thème (`BoWiz`, `Clever`, `Sombre`, `Clair`), qualité de streaming, minuteur de veille (Sleep Timer), gestion du cache audio local Media3 (512 Mo) et déclenchement du scan serveur.
+  - **Distribution APK autonome** via GitHub Releases.
+
+### Modifié
+- Envoi automatique de l'en-tête `Origin` sur les requêtes mutantes (`POST`/`PUT`/`DELETE`) depuis l'application Android pour respecter la protection CSRF du serveur.
+
+### Supprimé
+- Retrait complet du **scrobbling** (ListenBrainz / Maloja) côté serveur Go, base de données et interface Web.
+- Retrait de l'onglet **Paroles** dans le lecteur Android.
+
 ## [1.0.0] - 2026-12-08
 
 Première version stable de **Galaxie** pour l'auto-hébergement musical.
