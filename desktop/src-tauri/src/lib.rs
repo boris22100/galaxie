@@ -1,5 +1,6 @@
-#[cfg(target_os = "windows")]
 mod wasapi_exclusive;
+
+#[cfg(target_os = "windows")]
 mod win_thumbbar;
 
 use tauri::Emitter;
