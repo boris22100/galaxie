@@ -1,18 +1,17 @@
-name: Build Android (Tauri v2)
+name: Build Android (Native Kotlin + Media3)
 
 on:
   push:
     tags: [ "v*" ]
+    branches: [ "feat/android-native-1.2.0" ]
   workflow_dispatch:
 
-# G11 : permissions minimales par défaut ; écriture seulement pour la
-# publication de l'APK.
 permissions:
   contents: read
 
 jobs:
   build-android:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
 
@@ -21,471 +20,59 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: "web/package-lock.json"
-
       - name: Setup Java 17
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Install Android NDK & Build Tools
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
-
-      - name: Setup Rust (aarch64-linux-android)
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          targets: aarch64-linux-android
+          gradle-version: "8.11.1"
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./desktop/src-tauri -> target"
-
-      - name: Build Frontend
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
-      - name: Install Tauri CLI, generate icons & init Android
-        working-directory: desktop
-        run: |
-          npm ci
-          npx tauri android init --ci
-          npx tauri icon src-tauri/icons/app-icon.png
-
-      - name: Apply Android System Bars Insets & Native MediaSession Service
-        run: |
-          MAIN_ACT=$(find desktop/src-tauri/gen/android/app/src/main/java -name "MainActivity.kt" | head -n 1)
-          PKG_DIR=$(dirname "$MAIN_ACT")
-          PKG=$(grep "^package " "$MAIN_ACT")
-
-          cat << KOTLIN > "$PKG_DIR/MediaPlaybackService.kt"
-          $PKG
-
-          import android.app.Notification
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.PendingIntent
-          import android.app.Service
-          import android.content.Context
-          import android.content.Intent
-          import android.content.pm.ServiceInfo
-          import android.graphics.Bitmap
-          import android.graphics.BitmapFactory
-          import android.media.AudioAttributes
-          import android.media.AudioFocusRequest
-          import android.media.AudioManager
-          import android.media.MediaMetadata
-          import android.media.session.MediaSession
-          import android.media.session.PlaybackState
-          import android.net.wifi.WifiManager
-          import android.os.Build
-          import android.os.Handler
-          import android.os.IBinder
-          import android.os.Looper
-          import android.os.PowerManager
-          import java.net.HttpURLConnection
-          import java.net.URL
-          import kotlin.concurrent.thread
-
-          class MediaPlaybackService : Service() {
-            private var mediaSession: MediaSession? = null
-            private var wakeLock: PowerManager.WakeLock? = null
-            private var wifiLock: WifiManager.WifiLock? = null
-            private var audioManager: AudioManager? = null
-            private var audioFocusRequest: AudioFocusRequest? = null
-            private val mainHandler = Handler(Looper.getMainLooper())
-            private var isForegroundStarted: Boolean = false
-            private var lastCoverUrl: String = ""
-            private var cachedCover: Bitmap? = null
-
-            companion object {
-              const val CHANNEL_ID = "galaxie_playback"
-              const val NOTIF_ID = 1001
-              const val ACTION_UPDATE = "fr.borismallach.galaxie.UPDATE"
-              const val ACTION_PLAY_PAUSE = "fr.borismallach.galaxie.PLAY_PAUSE"
-              const val ACTION_NEXT = "fr.borismallach.galaxie.NEXT"
-              const val ACTION_PREV = "fr.borismallach.galaxie.PREV"
-              var onMediaAction: ((String) -> Unit)? = null
-              @Volatile var isPlayingNow: Boolean = false
-              @Volatile var instance: MediaPlaybackService? = null
-            }
-
-            override fun onCreate() {
-              super.onCreate()
-              instance = this
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val nm = getSystemService(NotificationManager::class.java)
-                val ch = NotificationChannel(CHANNEL_ID, "Lecture Galaxie", NotificationManager.IMPORTANCE_LOW)
-                ch.setShowBadge(false)
-                ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                nm.createNotificationChannel(ch)
-              }
-              val pm = getSystemService(POWER_SERVICE) as PowerManager
-              wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Galaxie::AudioPlayback").apply {
-                setReferenceCounted(false)
-              }
-              val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-              if (wm != null) {
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                  WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                  @Suppress("DEPRECATION")
-                  WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm.createWifiLock(mode, "Galaxie::WifiPlayback").apply {
-                  setReferenceCounted(false)
-                }
-              }
-              audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-              mediaSession = MediaSession(this, "GalaxieMediaSession").apply {
-                setCallback(object : MediaSession.Callback() {
-                  override fun onPlay() { onMediaAction?.invoke("play-pause") }
-                  override fun onPause() { onMediaAction?.invoke("play-pause") }
-                  override fun onSkipToNext() { onMediaAction?.invoke("next") }
-                  override fun onSkipToPrevious() { onMediaAction?.invoke("prev") }
-                })
-                isActive = true
-              }
-            }
-
-            private fun requestAudioFocus() {
-              val am = audioManager ?: return
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest == null) {
-                  val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                  audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setOnAudioFocusChangeListener { focusChange ->
-                      if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-                        onMediaAction?.invoke("play-pause")
-                      }
-                    }
-                    .build()
-                }
-                audioFocusRequest?.let { am.requestAudioFocus(it) }
-              } else {
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-              }
-            }
-
-            fun applyMediaUpdate(title: String, artist: String, coverUrl: String, playing: Boolean) {
-              mainHandler.post {
-                isPlayingNow = playing
-                if (playing) {
-                  requestAudioFocus()
-                  if (wakeLock?.isHeld == false) wakeLock?.acquire(6 * 60 * 60 * 1000L)
-                  if (wifiLock?.isHeld == false) wifiLock?.acquire()
-                } else {
-                  if (wakeLock?.isHeld == true) wakeLock?.release()
-                  if (wifiLock?.isHeld == true) wifiLock?.release()
-                }
-
-                updateSessionAndNotif(title, artist, playing, cachedCover)
-
-                if (coverUrl.isNotEmpty() && coverUrl != lastCoverUrl) {
-                  lastCoverUrl = coverUrl
-                  thread {
-                    try {
-                      val conn = URL(coverUrl).openConnection() as HttpURLConnection
-                      conn.connectTimeout = 4000
-                      conn.readTimeout = 4000
-                      conn.inputStream.use { stream ->
-                        val bmp = BitmapFactory.decodeStream(stream)
-                        if (bmp != null) {
-                          cachedCover = bmp
-                          mainHandler.post {
-                            updateSessionAndNotif(title, artist, isPlayingNow, bmp)
-                          }
-                        }
-                      }
-                    } catch (_: Exception) {}
-                  }
-                }
-              }
-            }
-
-            override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-              when (intent?.action) {
-                ACTION_PLAY_PAUSE -> { onMediaAction?.invoke("play-pause"); return START_STICKY }
-                ACTION_NEXT -> { onMediaAction?.invoke("next"); return START_STICKY }
-                ACTION_PREV -> { onMediaAction?.invoke("prev"); return START_STICKY }
-              }
-              val title = intent?.getStringExtra("title") ?: "Galaxie"
-              val artist = intent?.getStringExtra("artist") ?: ""
-              val coverUrl = intent?.getStringExtra("coverUrl") ?: ""
-              val playing = intent?.getBooleanExtra("playing", true) ?: true
-              applyMediaUpdate(title, artist, coverUrl, playing)
-              return START_STICKY
-            }
-
-            private fun actionIntent(action: String, reqCode: Int): PendingIntent {
-              val i = Intent(this, MediaPlaybackService::class.java).apply { this.action = action }
-              return PendingIntent.getService(this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            }
-
-            private fun updateSessionAndNotif(title: String, artist: String, playing: Boolean, cover: Bitmap?) {
-              val state = PlaybackState.Builder()
-                .setActions(
-                  PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-                  PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
-                  PlaybackState.ACTION_SKIP_TO_PREVIOUS
-                )
-                .setState(
-                  if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                  PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                  if (playing) 1f else 0f
-                )
-                .build()
-              mediaSession?.setPlaybackState(state)
-              mediaSession?.isActive = true
-
-              val meta = MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-              if (cover != null) {
-                meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
-              }
-              mediaSession?.setMetadata(meta.build())
-
-              val openIntent = packageManager.getLaunchIntentForPackage(packageName)
-              val contentPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-              val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(this, CHANNEL_ID)
-              } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(this)
-              }
-
-              val smallIcon = if (playing) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
-              builder
-                .setContentTitle(title)
-                .setContentText(artist)
-                .setSmallIcon(smallIcon)
-                .setContentIntent(contentPi)
-                .setOngoing(playing)
-                .setOnlyAlertOnce(true)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Précédent", actionIntent(ACTION_PREV, 1)).build())
-                .addAction(Notification.Action.Builder(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Lecture", actionIntent(ACTION_PLAY_PAUSE, 2)).build())
-                .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Suivant", actionIntent(ACTION_NEXT, 3)).build())
-                .setStyle(Notification.MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(0, 1, 2))
-
-              if (cover != null) {
-                builder.setLargeIcon(cover)
-              }
-
-              val notif = builder.build()
-              if (!isForegroundStarted || playing) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                  startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-                } else {
-                  startForeground(NOTIF_ID, notif)
-                }
-                isForegroundStarted = true
-              } else {
-                val nm = getSystemService(NotificationManager::class.java)
-                nm.notify(NOTIF_ID, notif)
-              }
-            }
-
-            override fun onDestroy() {
-              instance = null
-              isForegroundStarted = false
-              if (wakeLock?.isHeld == true) wakeLock?.release()
-              if (wifiLock?.isHeld == true) wifiLock?.release()
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
-              }
-              mediaSession?.release()
-              super.onDestroy()
-            }
-
-            override fun onBind(intent: Intent?): IBinder? = null
-          }
-          KOTLIN
-          sed -i 's/^          //' "$PKG_DIR/MediaPlaybackService.kt"
-
-          cat << KOTLIN > "$MAIN_ACT"
-          $PKG
-
-          import android.Manifest
-          import android.content.Intent
-          import android.content.pm.PackageManager
-          import android.graphics.Color
-          import android.os.Build
-          import android.os.Bundle
-          import android.view.View
-          import android.webkit.JavascriptInterface
-          import android.webkit.WebView
-          import androidx.core.app.ActivityCompat
-          import androidx.core.content.ContextCompat
-          import androidx.core.view.ViewCompat
-          import androidx.core.view.WindowInsetsCompat
-          import java.lang.ref.WeakReference
-
-          class MainActivity : TauriActivity() {
-            private var webViewRef: WeakReference<WebView>? = null
-
-            inner class GalaxieMediaBridge {
-              @JavascriptInterface
-              fun updateMedia(title: String, artist: String, coverUrl: String, playing: Boolean) {
-                val running = MediaPlaybackService.instance
-                if (running != null) {
-                  running.applyMediaUpdate(title, artist, coverUrl, playing)
-                  return
-                }
-                val i = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
-                  action = MediaPlaybackService.ACTION_UPDATE
-                  putExtra("title", title)
-                  putExtra("artist", artist)
-                  putExtra("coverUrl", coverUrl)
-                  putExtra("playing", playing)
-                }
-                try {
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(i)
-                  } else {
-                    startService(i)
-                  }
-                } catch (_: Exception) {}
-              }
-            }
-
-            override fun onCreate(savedInstanceState: Bundle?) {
-              super.onCreate(savedInstanceState)
-              window.decorView.setBackgroundColor(Color.parseColor("#0b1c22"))
-              val content = findViewById<View>(android.R.id.content)
-              ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
-                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-              }
-              if (Build.VERSION.SDK_INT >= 33) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                  ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
-                }
-              }
-              MediaPlaybackService.onMediaAction = { act ->
-                runOnUiThread {
-                  webViewRef?.get()?.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('galaxie-android-media', { detail: '\$act' }))",
-                    null
-                  )
-                }
-              }
-            }
-
-            private fun keepWebViewAwake() {
-              webViewRef?.get()?.let { wv ->
-                wv.onResume()
-                wv.resumeTimers()
-              }
-            }
-
-            private fun scheduleKeepAwake() {
-              if (!MediaPlaybackService.isPlayingNow) return
-              keepWebViewAwake()
-              android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                keepWebViewAwake()
-              }, 400)
-            }
-
-            override fun onPause() {
-              super.onPause()
-              scheduleKeepAwake()
-            }
-
-            override fun onStop() {
-              super.onStop()
-              scheduleKeepAwake()
-            }
-
-            override fun onWebViewCreate(webView: WebView) {
-              super.onWebViewCreate(webView)
-              webViewRef = WeakReference(webView)
-              webView.settings.mediaPlaybackRequiresUserGesture = false
-              webView.addJavascriptInterface(GalaxieMediaBridge(), "GalaxieAndroid")
-            }
-          }
-          KOTLIN
-          sed -i 's/^          //' "$MAIN_ACT"
-
-      - name: Enable Android Background Audio Permissions
-        run: |
-          MANIFEST="desktop/src-tauri/gen/android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            python3 - << 'PYM'
-          from pathlib import Path
-          p = Path("desktop/src-tauri/gen/android/app/src/main/AndroidManifest.xml")
-          txt = p.read_text(encoding="utf-8")
-          perms = [
-              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
-              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
-              '<uses-permission android:name="android.permission.WAKE_LOCK" />',
-              '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
-          ]
-          inject = "\n    ".join(x for x in perms if x not in txt)
-          if inject:
-              txt = txt.replace("<application", f"    {inject}\n    <application", 1)
-          svc = '<service android:name=".MediaPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'
-          if "MediaPlaybackService" not in txt:
-              txt = txt.replace("</application>", f"        {svc}\n    </application>", 1)
-              p.write_text(txt, encoding="utf-8")
-          PYM
-          fi
-
-      - name: Build Android APK (aarch64)
-        working-directory: desktop
-        run: npx tauri android build --apk --target aarch64
-
-      - name: Sign & Align APK
+      - name: Decode Keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/galaxie-release.jks
+            echo "ANDROID_KEYSTORE_PATH=/tmp/galaxie-release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Signed APK & AAB
+        working-directory: android
+        env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          APK_IN=$(find desktop/src-tauri/gen/android/app/build/outputs/apk -name "*-release-unsigned.apk" | head -n 1)
-          if [ -z "$APK_IN" ]; then
-            echo "❌ APK unsigned introuvable"
-            exit 1
-          fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/galaxie-release.jks
+          gradle assembleRelease bundleRelease --no-daemon
+
+      - name: Prepare Artifacts
+        run: |
           TAG="${GITHUB_REF_NAME:-dev}"
-          APK_ALIGNED="/tmp/galaxie-aligned.apk"
-          APK_OUT="Galaxie_${TAG}_aarch64.apk"
+          TAG="${TAG//\//-}"
+          APK_IN=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          AAB_IN=$(find android/app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          cp "$APK_IN" "Galaxie_${TAG}_native.apk"
+          cp "$AAB_IN" "Galaxie_${TAG}_native.aab"
+          rm -f /tmp/galaxie-release.jks
+          ls -lh Galaxie_*_native.*
 
-          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -v -p 4 "$APK_IN" "$APK_ALIGNED"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign \
-            --ks /tmp/galaxie-release.jks \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
-            --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-            --out "$APK_OUT" \
-            "$APK_ALIGNED"
+      - name: Upload Build Artifacts (test)
+        uses: actions/upload-artifact@v4
+        with:
+          name: galaxie-android-native
+          path: |
+            Galaxie_*_native.apk
+            Galaxie_*_native.aab
+          retention-days: 14
 
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$APK_OUT"
-          rm -f /tmp/galaxie-release.jks "$APK_ALIGNED"
-
-      - name: Upload APK to Release
+      - name: Upload APK & AAB to Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
-          files: Galaxie_*_aarch64.apk
+          files: |
+            Galaxie_*_native.apk
+            Galaxie_*_native.aab
