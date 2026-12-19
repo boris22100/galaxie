@@ -124,20 +124,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
+    private fun ensureControllerConnected() {
+        val current = mediaControllerState.value
+        if (current != null && current.isConnected) return
+        controllerFuture?.let { MediaController.releaseFuture(it) }
         val token = SessionToken(this, ComponentName(this, GalaxieMediaService::class.java))
-        controllerFuture = MediaController.Builder(this, token).buildAsync()
-        controllerFuture?.addListener({
-            mediaControllerState.value = runCatching { controllerFuture?.get() }.getOrNull()
-        }, MoreExecutors.directExecutor())
+        val future = MediaController.Builder(this, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val ctrl = runCatching { future.get() }.getOrNull()
+            if (ctrl != null && ctrl.isConnected) {
+                mediaControllerState.value = ctrl
+            }
+        }, ContextCompat.getMainExecutor(this))
     }
 
-    override fun onStop() {
+    override fun onStart() {
+        super.onStart()
+        ensureControllerConnected()
+    }
+
+    override fun onDestroy() {
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         mediaControllerState.value = null
-        super.onStop()
+        super.onDestroy()
     }
 }
 

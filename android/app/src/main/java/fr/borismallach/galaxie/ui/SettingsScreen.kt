@@ -160,7 +160,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(api.store.serverUrl, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
                 Text("Utilisateur : ${api.store.username}", style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                Text("Application : Galaxie Android v1.3.7 (Media3 + Android Auto)", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                Text("Application : Galaxie Android v1.3.8 (Media3 + Android Auto)", style = MaterialTheme.typography.bodySmall, color = palette.muted)
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = onLogout, border = BorderStroke(1.dp, palette.border)) {
                     Text("DÉCONNEXION", style = MaterialTheme.typography.labelMedium, color = palette.fg)
