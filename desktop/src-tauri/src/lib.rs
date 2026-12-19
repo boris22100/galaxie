@@ -33,7 +33,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![notify_track, set_window_title,
             wasapi_exclusive::list_windows_audio_endpoints,
-            wasapi_exclusive::check_wasapi_exclusive_support,]);
+            wasapi_exclusive::check_wasapi_exclusive_support,
+            wasapi_exclusive::wasapi_stop,
+            wasapi_exclusive::wasapi_set_paused,
+            wasapi_exclusive::wasapi_play,]);
 
     #[cfg(desktop)]
     {

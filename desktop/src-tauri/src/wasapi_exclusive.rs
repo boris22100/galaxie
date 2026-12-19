@@ -17,19 +17,42 @@ pub struct ExclusiveProbeResult {
 #[cfg(windows)]
 mod imp {
     use super::{AudioEndpointInfo, ExclusiveProbeResult};
+    use std::io::Cursor;
     use std::mem;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::thread;
+    use std::time::Duration;
+    use symphonia::core::audio::{AudioBufferRef, Signal};
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::errors::Error as SymphoniaError;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Foundation::S_OK;
     use windows::Win32::Media::Audio::{
-        eConsole, eRender, IAudioClient, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator,
-        MMDeviceEnumerator, AUDCLNT_SHAREMODE_EXCLUSIVE, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
-        WAVE_FORMAT_PCM,
+        eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceCollection,
+        IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_EXCLUSIVE, DEVICE_STATE_ACTIVE,
+        WAVEFORMATEX, WAVE_FORMAT_PCM,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED, STGM_READ,
     };
+
+    struct PlaybackControl {
+        stop: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+    }
+
+    static ACTIVE_PLAYBACK: OnceLock<Mutex<Option<PlaybackControl>>> = OnceLock::new();
+
+    fn active_slot() -> &'static Mutex<Option<PlaybackControl>> {
+        ACTIVE_PLAYBACK.get_or_init(|| Mutex::new(None))
+    }
 
     struct ComGuard {
         initialized: bool,
@@ -74,6 +97,37 @@ mod imp {
         let id = id_ptr.to_string().unwrap_or_default();
         CoTaskMemFree(Some(id_ptr.0 as *const _));
         id
+    }
+
+    unsafe fn resolve_device(
+        enumerator: &IMMDeviceEnumerator,
+        device_id: Option<&str>,
+    ) -> Result<IMMDevice, String> {
+        match device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => {
+                let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+                enumerator
+                    .GetDevice(PCWSTR(wide.as_ptr()))
+                    .map_err(|e| format!("GetDevice: {e}"))
+            }
+            None => enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|e| format!("GetDefaultAudioEndpoint: {e}")),
+        }
+    }
+
+    fn build_pcm_format(sample_rate: u32, channels: u16, bits_per_sample: u16) -> WAVEFORMATEX {
+        let block_align = channels * (bits_per_sample / 8);
+        let avg_bytes_per_sec = sample_rate * u32::from(block_align);
+        let mut fmt: WAVEFORMATEX = unsafe { mem::zeroed() };
+        fmt.wFormatTag = WAVE_FORMAT_PCM as u16;
+        fmt.nChannels = channels;
+        fmt.nSamplesPerSec = sample_rate;
+        fmt.nAvgBytesPerSec = avg_bytes_per_sec;
+        fmt.nBlockAlign = block_align;
+        fmt.wBitsPerSample = bits_per_sample;
+        fmt.cbSize = 0;
+        fmt
     }
 
     pub fn list_endpoints() -> Result<Vec<AudioEndpointInfo>, String> {
@@ -123,34 +177,12 @@ mod imp {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                     .map_err(|e| format!("IMMDeviceEnumerator: {e}"))?;
-
-            let device = match device_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(id) => {
-                    let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
-                    enumerator
-                        .GetDevice(PCWSTR(wide.as_ptr()))
-                        .map_err(|e| format!("GetDevice: {e}"))?
-                }
-                None => enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?,
-            };
-
+            let device = resolve_device(&enumerator, device_id.as_deref())?;
             let client: IAudioClient = device
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| format!("Activate(IAudioClient): {e}"))?;
 
-            let block_align = channels * (bits_per_sample / 8);
-            let avg_bytes_per_sec = sample_rate * u32::from(block_align);
-            let mut fmt: WAVEFORMATEX = mem::zeroed();
-            fmt.wFormatTag = WAVE_FORMAT_PCM as u16;
-            fmt.nChannels = channels;
-            fmt.nSamplesPerSec = sample_rate;
-            fmt.nAvgBytesPerSec = avg_bytes_per_sec;
-            fmt.nBlockAlign = block_align;
-            fmt.wBitsPerSample = bits_per_sample;
-            fmt.cbSize = 0;
-
+            let fmt = build_pcm_format(sample_rate, channels, bits_per_sample);
             let hr = client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &fmt, None);
             if hr == S_OK {
                 Ok(ExclusiveProbeResult {
@@ -170,6 +202,240 @@ mod imp {
                 })
             }
         }
+    }
+
+    pub fn stop_playback() {
+        if let Ok(mut guard) = active_slot().lock() {
+            if let Some(ctrl) = guard.take() {
+                ctrl.stop.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub fn set_paused(paused: bool) {
+        if let Ok(guard) = active_slot().lock() {
+            if let Some(ctrl) = guard.as_ref() {
+                ctrl.paused.store(paused, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn decode_to_interleaved_i16(buf: AudioBufferRef<'_>, channels: usize) -> Vec<i16> {
+        let frames = buf.frames();
+        let mut out = Vec::with_capacity(frames * channels);
+        match buf {
+            AudioBufferRef::S16(b) => {
+                for f in 0..frames {
+                    for c in 0..channels {
+                        out.push(b.chan(c)[f]);
+                    }
+                }
+            }
+            AudioBufferRef::S24(b) => {
+                for f in 0..frames {
+                    for c in 0..channels {
+                        out.push((b.chan(c)[f].inner() >> 8) as i16);
+                    }
+                }
+            }
+            AudioBufferRef::S32(b) => {
+                for f in 0..frames {
+                    for c in 0..channels {
+                        out.push((b.chan(c)[f] >> 16) as i16);
+                    }
+                }
+            }
+            AudioBufferRef::F32(b) => {
+                for f in 0..frames {
+                    for c in 0..channels {
+                        let s = b.chan(c)[f].clamp(-1.0, 1.0);
+                        out.push((s * 32767.0) as i16);
+                    }
+                }
+            }
+            AudioBufferRef::F64(b) => {
+                for f in 0..frames {
+                    for c in 0..channels {
+                        let s = b.chan(c)[f].clamp(-1.0, 1.0);
+                        out.push((s * 32767.0) as i16);
+                    }
+                }
+            }
+            AudioBufferRef::U8(b) => {
+                for f in 0..frames {
+                    for c in 0..channels {
+                        out.push(((b.chan(c)[f] as i16) - 128) << 8);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    pub fn play_url(url: String, cookie: Option<String>, device_id: Option<String>) -> Result<String, String> {
+        stop_playback();
+
+        // 1. Télécharger le flux audio
+        let http = reqwest::blocking::Client::new();
+        let mut req = http.get(&url);
+        if let Some(c) = cookie.as_deref().filter(|s| !s.is_empty()) {
+            req = req.header("Cookie", c);
+        }
+        let bytes = req
+            .send()
+            .map_err(|e| format!("HTTP: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("HTTP status: {e}"))?
+            .bytes()
+            .map_err(|e| format!("Body: {e}"))?;
+
+        // 2. Sonder le format avec Symphonia
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+        let probed = symphonia::default::get_probe()
+            .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default())
+            .map_err(|e| format!("Probe audio: {e}"))?;
+
+        let track = probed
+            .format
+            .default_track()
+            .ok_or_else(|| "Aucune piste audio trouvée".to_string())?;
+        let track_id = track.id;
+        let sample_rate = track.codec_params.sample_rate.unwrap_or(44100);
+        let channels = track.codec_params.channels.map(|c| c.count() as u16).unwrap_or(2);
+        let codec_params = track.codec_params.clone();
+
+        // 3. Vérifier l'ouverture WASAPI Exclusif avant de lancer le thread
+        let probe = probe_exclusive(device_id.clone(), sample_rate, channels, 16)?;
+        if !probe.exclusive_supported {
+            return Err(probe.detail);
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = active_slot().lock() {
+            *guard = Some(PlaybackControl {
+                stop: stop.clone(),
+                paused: paused.clone(),
+            });
+        }
+
+        let info = format!("WASAPI Exclusif actif ({sample_rate} Hz / 16 bit / {channels} ch)");
+        let mut format = probed.format;
+
+        thread::spawn(move || {
+            let _com = ComGuard::new();
+            let Ok(mut decoder) = symphonia::default::get_codecs().make(&codec_params, &DecoderOptions::default()) else {
+                return;
+            };
+
+            unsafe {
+                let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                else {
+                    return;
+                };
+                let Ok(device) = resolve_device(&enumerator, device_id.as_deref()) else {
+                    return;
+                };
+                let Ok(client): Result<IAudioClient, _> = device.Activate(CLSCTX_ALL, None) else {
+                    return;
+                };
+
+                let mut default_period = 0i64;
+                let mut min_period = 0i64;
+                let _ = client.GetDevicePeriod(Some(&mut default_period), Some(&mut min_period));
+                let buf_duration = (default_period.max(100_000)) * 4;
+                let fmt = build_pcm_format(sample_rate, channels, 16);
+
+                if client
+                    .Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, buf_duration, 0, &fmt, None)
+                    .is_err()
+                {
+                    return;
+                }
+                let Ok(buffer_frames) = client.GetBufferSize() else {
+                    return;
+                };
+                let Ok(render_client) = client.GetService::<IAudioRenderClient>() else {
+                    return;
+                };
+                if client.Start().is_err() {
+                    return;
+                }
+
+                let ch_usize = usize::from(channels);
+                let mut pending: Vec<i16> = Vec::new();
+                let mut offset = 0usize;
+
+                while !stop.load(Ordering::SeqCst) {
+                    if paused.load(Ordering::SeqCst) {
+                        let _ = client.Stop();
+                        while paused.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst) {
+                            thread::sleep(Duration::from_millis(25));
+                        }
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let _ = client.Start();
+                    }
+
+                    if offset >= pending.len() {
+                        pending.clear();
+                        offset = 0;
+                        match format.next_packet() {
+                            Ok(packet) => {
+                                if packet.track_id() != track_id {
+                                    continue;
+                                }
+                                match decoder.decode(&packet) {
+                                    Ok(decoded) => {
+                                        pending = decode_to_interleaved_i16(decoded, ch_usize);
+                                    }
+                                    Err(SymphoniaError::DecodeError(_)) => continue,
+                                    Err(_) => break,
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                        if pending.is_empty() {
+                            continue;
+                        }
+                    }
+
+                    let Ok(padding) = client.GetCurrentPadding() else {
+                        break;
+                    };
+                    let avail = buffer_frames.saturating_sub(padding) as usize;
+                    if avail == 0 {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+
+                    let rem_frames = (pending.len() - offset) / ch_usize;
+                    let to_write = avail.min(rem_frames);
+                    if to_write == 0 {
+                        continue;
+                    }
+
+                    let Ok(ptr) = render_client.GetBuffer(to_write as u32) else {
+                        break;
+                    };
+                    let sample_count = to_write * ch_usize;
+                    let src_bytes = std::slice::from_raw_parts(
+                        pending[offset..offset + sample_count].as_ptr() as *const u8,
+                        sample_count * 2,
+                    );
+                    std::ptr::copy_nonoverlapping(src_bytes.as_ptr(), ptr, src_bytes.len());
+                    let _ = render_client.ReleaseBuffer(to_write as u32, 0);
+                    offset += sample_count;
+                }
+
+                let _ = client.Stop();
+            }
+        });
+
+        Ok(info)
     }
 }
 
@@ -203,5 +469,38 @@ pub fn check_wasapi_exclusive_support(
             fallback_to_shared: true,
             detail: "Disponible uniquement sous Windows".to_string(),
         })
+    }
+}
+
+#[tauri::command]
+pub fn wasapi_play(url: String, cookie: Option<String>, device_id: Option<String>) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        imp::play_url(url, cookie, device_id)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (url, cookie, device_id);
+        Err("WASAPI Exclusif disponible uniquement sous Windows".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn wasapi_set_paused(paused: bool) {
+    #[cfg(windows)]
+    {
+        imp::set_paused(paused);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = paused;
+    }
+}
+
+#[tauri::command]
+pub fn wasapi_stop() {
+    #[cfg(windows)]
+    {
+        imp::stop_playback();
     }
 }

@@ -1,3 +1,4 @@
+import { initWindowsWasapiBridge } from './wasapi';
 import { openQueueViewPanel } from './ui/queue';
 import { openSearchViewPanel } from './ui/search';
 import { enqueueTracksWith, getNextQueueIndexFrom, playQueueWith, togglePlayPauseWith, type PlayerDeps } from './audio/player';
@@ -2194,3 +2195,5 @@ function openSearchView() {
     escapeHtml,
   });
 }
+
+initWindowsWasapiBridge();
