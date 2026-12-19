@@ -1,7 +1,7 @@
 package fr.borismallach.galaxie.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +53,13 @@ fun GlobeView(
     var rotX by remember { mutableFloatStateOf(0.18f) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
+    val cardSize = 74f
+    val projectedRef = remember {
+        object {
+            var value: List<ProjectedAlbum> = emptyList()
+        }
+    }
+    val currentOnAlbumClick by rememberUpdatedState(onAlbumClick)
 
     // Rotation douce automatique après 1.5s sans interaction
     LaunchedEffect(Unit) {
@@ -80,6 +87,23 @@ fun GlobeView(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val tapX = offset.x / density
+                    val tapY = offset.y / density
+                    val hit = projectedRef.value.asReversed().firstOrNull { item ->
+                        val cx = item.xDp + cardSize / 2f
+                        val cy = item.yDp + cardSize / 2f
+                        val r = (cardSize * item.scale) / 2f
+                        val dx = tapX - cx
+                        val dy = tapY - cy
+                        dx * dx + dy * dy <= r * r
+                    }
+                    if (hit != null) {
+                        currentOnAlbumClick(hit.album)
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 detectTransformGestures { _, pan, gestureZoom, _ ->
                     lastInteractionMs = System.currentTimeMillis()
                     rotY += pan.x * 0.006f
@@ -91,7 +115,6 @@ fun GlobeView(
         val centerX = maxWidth.value / 2f
         val centerY = maxHeight.value / 2f
         val radius = minOf(maxWidth.value, maxHeight.value) * 0.37f * zoom
-        val cardSize = 74f
 
         val cosY = cos(rotY)
         val sinY = sin(rotY)
@@ -119,6 +142,8 @@ fun GlobeView(
             )
         }.sortedBy { it.z }
 
+        projectedRef.value = projected
+
         projected.forEach { item ->
             Surface(
                 color = palette.pillLight,
@@ -133,7 +158,6 @@ fun GlobeView(
                         alpha = item.alpha
                     }
                     .clip(CircleShape)
-                    .clickable { onAlbumClick(item.album) }
             ) {
                 AsyncImage(
                     model = api.coverUrl(item.album.coverHash),
