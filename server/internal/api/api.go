@@ -775,7 +775,7 @@ func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 }
 
 // safeOutboundClient renvoie un client HTTP durci pour les requêtes
-// sortantes pilotées par l'utilisateur (scrobbling) : pas de redirection,
+// sortantes pilotées par l'utilisateur : pas de redirection,
 // résolution filtrée contre les réseaux internes.
 func safeOutboundClient(timeout time.Duration) *http.Client {
 	return &http.Client{
