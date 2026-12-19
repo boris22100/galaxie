@@ -7,6 +7,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class AlbumDto(
@@ -24,13 +25,50 @@ data class TrackDto(
     val artist: String,
     val album: String,
     val coverHash: String,
-    val durationMs: Long
+    val durationMs: Long,
+    val format: String = "",
+    val isFavorite: Boolean = false
 )
 
 data class PlaylistDto(
     val id: Long,
     val name: String,
     val trackCount: Int
+)
+
+data class ArtistDto(
+    val id: Long,
+    val name: String,
+    val albumCount: Int,
+    val imageHash: String
+)
+
+data class GenreDto(
+    val name: String,
+    val count: Int
+)
+
+data class YearDto(
+    val year: Int,
+    val count: Int
+)
+
+data class SmartPlaylistDto(
+    val key: String,
+    val name: String,
+    val description: String
+)
+
+data class SearchResultDto(
+    val albums: List<AlbumDto>,
+    val tracks: List<TrackDto>
+)
+
+data class StatsDto(
+    val totalTracks: Int,
+    val totalAlbums: Int,
+    val totalArtists: Int,
+    val totalDurationMs: Long
 )
 
 class GalaxieApi(context: Context) {
@@ -69,13 +107,9 @@ class GalaxieApi(context: Context) {
                 .build()
 
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    error("Connexion refusée (${resp.code})")
-                }
+                if (!resp.isSuccessful) error("Connexion refusée (${resp.code})")
                 val cookies = resp.headers("Set-Cookie").map { it.substringBefore(";") }
-                if (cookies.isEmpty()) {
-                    error("Aucun cookie de session reçu")
-                }
+                if (cookies.isEmpty()) error("Aucun cookie de session reçu")
                 store.serverUrl = cleanUrl
                 store.cookieHeader = cookies.joinToString("; ")
                 store.username = username
@@ -91,19 +125,70 @@ class GalaxieApi(context: Context) {
         }
     }
 
-    fun getAlbums(): List<AlbumDto> {
-        val arr = JSONArray(getRaw("/api/v1/globe"))
+    private fun postEmpty(path: String): String {
+        val req = Request.Builder()
+            .url("${store.serverUrl}$path")
+            .post("".toRequestBody(null))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} sur $path")
+            return resp.body?.string() ?: ""
+        }
+    }
+
+    fun getAlbums(): List<AlbumDto> = parseAlbums(JSONArray(getRaw("/api/v1/globe")))
+    fun getAllTracks(): List<TrackDto> = parseTracks(getRaw("/api/v1/tracks"))
+    fun getAlbumTracks(albumId: Long): List<TrackDto> = parseTracks(getRaw("/api/v1/albums/$albumId"))
+    fun getPlaylistTracks(playlistId: Long): List<TrackDto> = parseTracks(getRaw("/api/v1/playlists/$playlistId"))
+    fun getFavorites(): List<TrackDto> = parseTracks(getRaw("/api/v1/favorites"))
+    fun getRecent(): List<TrackDto> = parseTracks(getRaw("/api/v1/recent"))
+    fun getRandomTracks(): List<TrackDto> = parseTracks(getRaw("/api/v1/tracks/random"))
+
+    fun getArtists(): List<ArtistDto> {
+        val arr = JSONArray(getRaw("/api/v1/artists"))
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
-            AlbumDto(
+            ArtistDto(
                 id = o.optLong("id"),
-                title = o.optString("title", "Album"),
-                artist = o.optString("artist", ""),
-                year = if (o.has("year") && !o.isNull("year")) o.optInt("year") else null,
-                coverHash = o.optString("cover_hash", "")
+                name = o.optString("name", "Artiste"),
+                albumCount = o.optInt("album_count", 0),
+                imageHash = o.optString("image_hash", "")
             )
         }
     }
+
+    fun getArtistAlbums(artistId: Long): List<AlbumDto> =
+        parseAlbums(JSONArray(getRaw("/api/v1/artists/$artistId/albums")))
+
+    fun getGenres(): List<GenreDto> {
+        val arr = JSONArray(getRaw("/api/v1/genres"))
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            GenreDto(
+                name = o.optString("genre", o.optString("name", "")),
+                count = o.optInt("count", o.optInt("album_count", 0))
+            )
+        }
+    }
+
+    fun getGenreAlbums(genre: String): List<AlbumDto> {
+        val enc = URLEncoder.encode(genre, "UTF-8").replace("+", "%20")
+        return parseAlbums(JSONArray(getRaw("/api/v1/genres/$enc/albums")))
+    }
+
+    fun getYears(): List<YearDto> {
+        val arr = JSONArray(getRaw("/api/v1/years"))
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            YearDto(
+                year = o.optInt("year", 0),
+                count = o.optInt("count", o.optInt("album_count", 0))
+            )
+        }
+    }
+
+    fun getYearAlbums(year: Int): List<AlbumDto> =
+        parseAlbums(JSONArray(getRaw("/api/v1/years/$year/albums")))
 
     fun getPlaylists(): List<PlaylistDto> {
         val arr = JSONArray(getRaw("/api/v1/playlists"))
@@ -117,11 +202,65 @@ class GalaxieApi(context: Context) {
         }
     }
 
-    fun getAlbumTracks(albumId: Long): List<TrackDto> = parseTracks(getRaw("/api/v1/albums/$albumId"))
-    fun getPlaylistTracks(playlistId: Long): List<TrackDto> = parseTracks(getRaw("/api/v1/playlists/$playlistId"))
-    fun getFavorites(): List<TrackDto> = parseTracks(getRaw("/api/v1/favorites"))
-    fun getRecent(): List<TrackDto> = parseTracks(getRaw("/api/v1/recent"))
-    fun getRandomTracks(): List<TrackDto> = parseTracks(getRaw("/api/v1/tracks/random"))
+    fun getSmartPlaylists(): List<SmartPlaylistDto> {
+        val arr = JSONArray(getRaw("/api/v1/smart-playlists"))
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            SmartPlaylistDto(
+                key = o.optString("key", ""),
+                name = o.optString("name", ""),
+                description = o.optString("description", "")
+            )
+        }
+    }
+
+    fun getSmartPlaylistTracks(key: String): List<TrackDto> {
+        val enc = URLEncoder.encode(key, "UTF-8")
+        return parseTracks(getRaw("/api/v1/smart-playlists/$enc"))
+    }
+
+    fun search(query: String): SearchResultDto {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val o = JSONObject(getRaw("/api/v1/search?q=$enc"))
+        val albums = parseAlbums(o.optJSONArray("albums") ?: JSONArray())
+        val tracks = parseTracksArray(o.optJSONArray("tracks") ?: JSONArray())
+        return SearchResultDto(albums, tracks)
+    }
+
+    fun getStats(): StatsDto {
+        val o = JSONObject(getRaw("/api/v1/stats"))
+        return StatsDto(
+            totalTracks = o.optInt("tracks", o.optInt("total_tracks", 0)),
+            totalAlbums = o.optInt("albums", o.optInt("total_albums", 0)),
+            totalArtists = o.optInt("artists", o.optInt("total_artists", 0)),
+            totalDurationMs = o.optLong("total_duration_ms", 0L)
+        )
+    }
+
+    fun getLyrics(trackId: Long): String {
+        val raw = getRaw("/api/v1/tracks/$trackId/lyrics")
+        val o = JSONObject(raw)
+        return o.optString("synced", "").ifBlank { o.optString("plain", "") }
+    }
+
+    fun toggleFavorite(trackId: Long) {
+        postEmpty("/api/v1/tracks/$trackId/favorite")
+    }
+
+    fun markPlayed(trackId: Long) {
+        runCatching { postEmpty("/api/v1/tracks/$trackId/play") }
+    }
+
+    private fun parseAlbums(arr: JSONArray): List<AlbumDto> = List(arr.length()) { i ->
+        val o = arr.getJSONObject(i)
+        AlbumDto(
+            id = o.optLong("id"),
+            title = o.optString("title", "Album"),
+            artist = o.optString("artist", ""),
+            year = if (o.has("year") && !o.isNull("year")) o.optInt("year") else null,
+            coverHash = o.optString("cover_hash", "")
+        )
+    }
 
     private fun parseTracks(raw: String): List<TrackDto> {
         val trimmed = raw.trim()
@@ -130,17 +269,21 @@ class GalaxieApi(context: Context) {
         } else {
             JSONObject(trimmed).optJSONArray("tracks") ?: JSONArray()
         }
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            TrackDto(
-                id = o.optLong("id"),
-                albumId = o.optLong("album_id"),
-                title = o.optString("title", "Titre"),
-                artist = o.optString("artist", ""),
-                album = o.optString("album", ""),
-                coverHash = o.optString("cover_hash", ""),
-                durationMs = o.optLong("duration_ms", 0L)
-            )
-        }
+        return parseTracksArray(arr)
+    }
+
+    private fun parseTracksArray(arr: JSONArray): List<TrackDto> = List(arr.length()) { i ->
+        val o = arr.getJSONObject(i)
+        TrackDto(
+            id = o.optLong("id"),
+            albumId = o.optLong("album_id"),
+            title = o.optString("title", "Titre"),
+            artist = o.optString("artist", ""),
+            album = o.optString("album", ""),
+            coverHash = o.optString("cover_hash", ""),
+            durationMs = o.optLong("duration_ms", 0L),
+            format = o.optString("format", ""),
+            isFavorite = o.optBoolean("is_favorite", false)
+        )
     }
 }

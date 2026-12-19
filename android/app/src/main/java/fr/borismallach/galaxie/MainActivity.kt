@@ -33,16 +33,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -55,63 +53,25 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import fr.borismallach.galaxie.data.*
 import fr.borismallach.galaxie.media.GalaxieMediaService
+import fr.borismallach.galaxie.ui.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class GalaxiePalette(
-    val id: String,
-    val label: String,
-    val bg: Color,
-    val surface: Color,
-    val border: Color,
-    val fg: Color,
-    val muted: Color,
-    val pillLight: Color,
-    val pillDark: Color,
-    val pillDarkFg: Color,
-    val accent: Color,
-    val isDark: Boolean
-)
-
-private val Palettes = mapOf(
-    "bowiz" to GalaxiePalette(
-        id = "bowiz", label = "BoWiz",
-        bg = Color(0xFF0B222A), surface = Color(0xFF0F2A34), border = Color(0xFF1D4452),
-        fg = Color(0xFFE6F4F1), muted = Color(0xFF7FA6B0),
-        pillLight = Color(0xFF133542), pillDark = Color(0xFF2DD4BF), pillDarkFg = Color(0xFF071A20),
-        accent = Color(0xFF34D399), isDark = true
-    ),
-    "clever" to GalaxiePalette(
-        id = "clever", label = "Clever",
-        bg = Color(0xFF14171D), surface = Color(0xFF181C24), border = Color(0xFF2A303C),
-        fg = Color(0xFFEEF1F5), muted = Color(0xFF9AA3B2),
-        pillLight = Color(0xFF232834), pillDark = Color(0xFFE5534B), pillDarkFg = Color(0xFFFFFFFF),
-        accent = Color(0xFF3B82F6), isDark = true
-    ),
-    "dark" to GalaxiePalette(
-        id = "dark", label = "Sombre",
-        bg = Color(0xFF0C0D10), surface = Color(0xFF12141A), border = Color(0xFF262934),
-        fg = Color(0xFFF3F4F6), muted = Color(0xFF9CA3AF),
-        pillLight = Color(0xFF1E212B), pillDark = Color(0xFFF3F4F6), pillDarkFg = Color(0xFF0C0D10),
-        accent = Color(0xFFFFFFFF), isDark = true
-    ),
-    "light" to GalaxiePalette(
-        id = "light", label = "Clair",
-        bg = Color(0xFFFFFFFF), surface = Color(0xFFF7F7F8), border = Color(0xFFE5E5E5),
-        fg = Color(0xFF111111), muted = Color(0xFF666666),
-        pillLight = Color(0xFFEBEBEB), pillDark = Color(0xFF111111), pillDarkFg = Color(0xFFFFFFFF),
-        accent = Color(0xFF111111), isDark = false
-    )
-)
-
-private val MonoTypography = Typography(
-    headlineMedium = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = 2.sp),
-    titleMedium = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.sp),
-    bodyMedium = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-    bodySmall = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-    labelMedium = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.8.sp)
-)
+enum class NavSection(val title: String) {
+    ALBUMS("Albums"),
+    SEARCH("Rechercher"),
+    ALL_SONGS("Tous les titres"),
+    ARTISTS("Artistes"),
+    GENRES("Genres"),
+    YEARS("Années"),
+    STATS("Statistiques"),
+    PLAYLISTS("Toutes les playlists"),
+    SMART_PLAYLISTS("Playlists intelligentes"),
+    FAVORITES("Favoris"),
+    RECENT("Écoutés récemment"),
+    SETTINGS("Paramètres")
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -134,26 +94,18 @@ class MainActivity : ComponentActivity() {
         val api = GalaxieApi(this)
         setContent {
             var themeId by remember { mutableStateOf(api.store.theme) }
-            val palette = Palettes[themeId] ?: Palettes.getValue("bowiz")
+            val palette = GalaxiePalettes[themeId] ?: GalaxiePalettes.getValue("bowiz")
             val scheme = if (palette.isDark) {
                 darkColorScheme(
-                    primary = palette.pillDark,
-                    onPrimary = palette.pillDarkFg,
-                    background = palette.bg,
-                    onBackground = palette.fg,
-                    surface = palette.surface,
-                    onSurface = palette.fg,
-                    outline = palette.border
+                    primary = palette.pillDark, onPrimary = palette.pillDarkFg,
+                    background = palette.bg, onBackground = palette.fg,
+                    surface = palette.surface, onSurface = palette.fg, outline = palette.border
                 )
             } else {
                 lightColorScheme(
-                    primary = palette.pillDark,
-                    onPrimary = palette.pillDarkFg,
-                    background = palette.bg,
-                    onBackground = palette.fg,
-                    surface = palette.surface,
-                    onSurface = palette.fg,
-                    outline = palette.border
+                    primary = palette.pillDark, onPrimary = palette.pillDarkFg,
+                    background = palette.bg, onBackground = palette.fg,
+                    surface = palette.surface, onSurface = palette.fg, outline = palette.border
                 )
             }
 
@@ -217,7 +169,6 @@ fun GalaxieApp(
 @Composable
 fun LoginScreen(api: GalaxieApi, palette: GalaxiePalette, onLoggedIn: () -> Unit) {
     val scope = rememberCoroutineScope()
-    // Ne pas préremplir l'URL du serveur par défaut
     var url by remember { mutableStateOf(api.store.serverUrl) }
     var user by remember { mutableStateOf(api.store.username) }
     var pass by remember { mutableStateOf("") }
@@ -225,10 +176,7 @@ fun LoginScreen(api: GalaxieApi, palette: GalaxiePalette, onLoggedIn: () -> Unit
     var loading by remember { mutableStateOf(false) }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .padding(20.dp),
+        modifier = Modifier.fillMaxSize().background(palette.bg).padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -237,10 +185,7 @@ fun LoginScreen(api: GalaxieApi, palette: GalaxiePalette, onLoggedIn: () -> Unit
             border = BorderStroke(1.dp, palette.border),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_galaxie_logo),
                     contentDescription = "Galaxie",
@@ -252,28 +197,22 @@ fun LoginScreen(api: GalaxieApi, palette: GalaxiePalette, onLoggedIn: () -> Unit
                 Spacer(Modifier.height(20.dp))
 
                 OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
+                    value = url, onValueChange = { url = it },
                     label = { Text("URL du serveur") },
                     placeholder = { Text("https://musique.exemple.fr") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
-                    value = user,
-                    onValueChange = { user = it },
+                    value = user, onValueChange = { user = it },
                     label = { Text("Utilisateur") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
-                    value = pass,
-                    onValueChange = { pass = it },
+                    value = pass, onValueChange = { pass = it },
                     label = { Text("Mot de passe") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 error?.let {
@@ -319,23 +258,32 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     val imageLoader = remember(api) {
-        ImageLoader.Builder(context)
-            .okHttpClient(api.httpClient)
-            .build()
+        ImageLoader.Builder(context).okHttpClient(api.httpClient).build()
     }
-
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    var section by remember { mutableStateOf(NavSection.ALBUMS) }
+    var subTitle by remember { mutableStateOf<String?>(null) }
+    var subAlbums by remember { mutableStateOf<List<AlbumDto>?>(null) }
+    var subTracks by remember { mutableStateOf<List<TrackDto>?>(null) }
+
     var albums by remember { mutableStateOf<List<AlbumDto>>(emptyList()) }
     var tracks by remember { mutableStateOf<List<TrackDto>>(emptyList()) }
+    var artists by remember { mutableStateOf<List<ArtistDto>>(emptyList()) }
+    var genres by remember { mutableStateOf<List<GenreDto>>(emptyList()) }
+    var years by remember { mutableStateOf<List<YearDto>>(emptyList()) }
     var playlists by remember { mutableStateOf<List<PlaylistDto>>(emptyList()) }
-    var selectedTitle by remember { mutableStateOf<String?>(null) }
-    var showThemeDialog by remember { mutableStateOf(false) }
+    var smartPlaylists by remember { mutableStateOf<List<SmartPlaylistDto>>(emptyList()) }
+    var stats by remember { mutableStateOf<StatsDto?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResult by remember { mutableStateOf<SearchResultDto?>(null) }
 
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf("Aucune lecture") }
     var currentArtist by remember { mutableStateOf("") }
     var currentArtUri by remember { mutableStateOf<Uri?>(null) }
+    var showFullPlayer by remember { mutableStateOf(false) }
 
     DisposableEffect(controller) {
         val listener = object : Player.Listener {
@@ -356,15 +304,24 @@ fun LibraryScreen(
         onDispose { controller?.removeListener(listener) }
     }
 
-    LaunchedEffect(tab) {
-        selectedTitle = null
+    LaunchedEffect(section) {
+        subTitle = null
+        subAlbums = null
+        subTracks = null
         withContext(Dispatchers.IO) {
             runCatching {
-                when (tab) {
-                    0 -> albums = api.getAlbums()
-                    1 -> tracks = api.getFavorites()
-                    2 -> tracks = api.getRecent()
-                    3 -> playlists = api.getPlaylists()
+                when (section) {
+                    NavSection.ALBUMS -> albums = api.getAlbums()
+                    NavSection.ALL_SONGS -> tracks = api.getAllTracks()
+                    NavSection.ARTISTS -> artists = api.getArtists()
+                    NavSection.GENRES -> genres = api.getGenres()
+                    NavSection.YEARS -> years = api.getYears()
+                    NavSection.STATS -> stats = api.getStats()
+                    NavSection.PLAYLISTS -> playlists = api.getPlaylists()
+                    NavSection.SMART_PLAYLISTS -> smartPlaylists = api.getSmartPlaylists()
+                    NavSection.FAVORITES -> tracks = api.getFavorites()
+                    NavSection.RECENT -> tracks = api.getRecent()
+                    else -> Unit
                 }
             }
         }
@@ -389,66 +346,122 @@ fun LibraryScreen(
         ctrl.setMediaItems(items, startIndex, 0L)
         ctrl.prepare()
         ctrl.play()
+        val first = list.getOrNull(startIndex)
+        if (first != null) {
+            scope.launch(Dispatchers.IO) { api.markPlayed(first.id) }
+        }
+    }
+
+    fun navigateTo(target: NavSection) {
+        section = target
+        scope.launch { drawerState.close() }
     }
 
     val spinTransition = rememberInfiniteTransition(label = "cdSpin")
     val spinAngle by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
+        initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
         label = "cdAngle"
     )
 
-    Scaffold(
-        containerColor = palette.bg,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (selectedTitle == null) {
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = palette.surface,
+                drawerContentColor = palette.fg,
+                modifier = Modifier.width(290.dp)
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_galaxie_logo),
                                 contentDescription = null,
-                                modifier = Modifier.size(26.dp).clip(CircleShape)
+                                modifier = Modifier.size(28.dp).clip(CircleShape)
                             )
+                            Text("GALAXIE", style = MaterialTheme.typography.titleMedium, color = palette.fg)
                         }
+                    }
+                    item { DrawerSectionHeader("TA BIBLIOTHÈQUE", palette) }
+                    item { DrawerNavRow("Rechercher", Icons.Default.Search, section == NavSection.SEARCH, palette) { navigateTo(NavSection.SEARCH) } }
+                    item { DrawerNavRow("Tous les titres", Icons.Default.MusicNote, section == NavSection.ALL_SONGS, palette) { navigateTo(NavSection.ALL_SONGS) } }
+                    item { DrawerNavRow("Albums", Icons.Default.Album, section == NavSection.ALBUMS, palette) { navigateTo(NavSection.ALBUMS) } }
+                    item { DrawerNavRow("Artistes", Icons.Default.Mic, section == NavSection.ARTISTS, palette) { navigateTo(NavSection.ARTISTS) } }
+                    item { DrawerNavRow("Genres", Icons.Default.Label, section == NavSection.GENRES, palette) { navigateTo(NavSection.GENRES) } }
+                    item { DrawerNavRow("Années", Icons.Default.CalendarMonth, section == NavSection.YEARS, palette) { navigateTo(NavSection.YEARS) } }
+                    item { DrawerNavRow("Statistiques", Icons.Default.ShowChart, section == NavSection.STATS, palette) { navigateTo(NavSection.STATS) } }
+
+                    item { DrawerSectionHeader("PLAYLISTS", palette) }
+                    item { DrawerNavRow("Toutes les playlists", Icons.Default.QueueMusic, section == NavSection.PLAYLISTS, palette) { navigateTo(NavSection.PLAYLISTS) } }
+                    item { DrawerNavRow("Playlists intelligentes", Icons.Default.AutoAwesome, section == NavSection.SMART_PLAYLISTS, palette) { navigateTo(NavSection.SMART_PLAYLISTS) } }
+                    item { DrawerNavRow("Favoris", Icons.Default.Star, section == NavSection.FAVORITES, palette) { navigateTo(NavSection.FAVORITES) } }
+                    item { DrawerNavRow("Écoutés récemment", Icons.Default.History, section == NavSection.RECENT, palette) { navigateTo(NavSection.RECENT) } }
+
+                    item { DrawerSectionHeader("GESTION", palette) }
+                    item { DrawerNavRow("Paramètres", Icons.Default.Settings, section == NavSection.SETTINGS, palette) { navigateTo(NavSection.SETTINGS) } }
+                    item { DrawerNavRow("Déconnexion", Icons.Default.Logout, false, palette) { scope.launch { drawerState.close() }; onLogout() } }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            containerColor = palette.bg,
+            topBar = {
+                TopAppBar(
+                    title = {
                         Text(
-                            (selectedTitle ?: "GALAXIE").uppercase(),
+                            (subTitle ?: section.title).uppercase(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.fg
                         )
-                    }
-                },
-                navigationIcon = {
-                    if (selectedTitle != null) {
-                        IconButton(onClick = { selectedTitle = null }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Retour", tint = palette.fg)
+                    },
+                    navigationIcon = {
+                        if (subTitle != null) {
+                            IconButton(onClick = {
+                                if (subTracks != null && subAlbums != null) {
+                                    subTracks = null
+                                } else {
+                                    subTitle = null
+                                    subAlbums = null
+                                    subTracks = null
+                                }
+                            }) {
+                                Icon(Icons.Default.ArrowBack, "Retour", tint = palette.fg)
+                            }
+                        } else {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Default.Menu, "Menu", tint = palette.fg)
+                            }
                         }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showThemeDialog = true }) {
-                        Icon(Icons.Default.Palette, contentDescription = "Thème", tint = palette.fg)
-                    }
-                    IconButton(onClick = onLogout) {
-                        Icon(Icons.Default.Logout, contentDescription = "Déconnexion", tint = palette.fg)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.surface)
-            )
-        },
-        bottomBar = {
-            Column(modifier = Modifier.background(palette.bg)) {
-                // Barre de lecture en pilule (style HUD Galaxie)
+                    },
+                    actions = {
+                        IconButton(onClick = { section = NavSection.SEARCH }) {
+                            Icon(Icons.Default.Search, "Rechercher", tint = palette.fg)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.surface)
+                )
+            },
+            bottomBar = {
+                // Mini-lecteur flottant en pilule (cliquable -> lecteur plein écran)
                 Surface(
                     color = palette.surface,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clickable { if (controller != null) showFullPlayer = true }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -472,7 +485,7 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
-                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.muted, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.MusicNote, null, tint = palette.muted, modifier = Modifier.size(20.dp))
                             }
                             Box(
                                 modifier = Modifier
@@ -490,7 +503,7 @@ fun LibraryScreen(
                             }
                         }
                         IconButton(onClick = { controller?.seekToPrevious() }) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "Précédent", tint = palette.fg)
+                            Icon(Icons.Default.SkipPrevious, "Précédent", tint = palette.fg)
                         }
                         Surface(
                             color = palette.pillDark,
@@ -500,135 +513,147 @@ fun LibraryScreen(
                                 .clickable { if (controller?.isPlaying == true) controller.pause() else controller?.play() }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = "Lecture / Pause",
-                                    tint = palette.pillDarkFg
-                                )
+                                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Lecture / Pause", tint = palette.pillDarkFg)
                             }
                         }
                         IconButton(onClick = { controller?.seekToNext() }) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "Suivant", tint = palette.fg)
-                        }
-                    }
-                }
-
-                NavigationBar(containerColor = palette.surface) {
-                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Album, null) }, label = { Text("Albums") })
-                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Star, null) }, label = { Text("Favoris") })
-                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.History, null) }, label = { Text("Récents") })
-                    NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.QueueMusic, null) }, label = { Text("Playlists") })
-                }
-            }
-        }
-    ) { padding ->
-        if (selectedTitle != null || tab == 1 || tab == 2) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(tracks) { idx, t ->
-                    Surface(
-                        color = palette.surface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, palette.border),
-                        modifier = Modifier.fillMaxWidth().clickable { playList(tracks, idx) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AsyncImage(
-                                model = api.coverUrl(t.coverHash),
-                                imageLoader = imageLoader,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(palette.pillLight)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
-                                Text("${t.artist} — ${t.album}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                            }
-                            if (t.durationMs > 0) {
-                                val sec = t.durationMs / 1000
-                                Text("%d:%02d".format(sec / 60, sec % 60), style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                            }
+                            Icon(Icons.Default.SkipNext, "Suivant", tint = palette.fg)
                         }
                     }
                 }
             }
-        } else if (tab == 0) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(albums) { a ->
-                    Surface(
-                        color = palette.surface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, palette.border),
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            selectedTitle = a.title
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                when {
+                    subTracks != null -> TrackListView(subTracks!!, api, imageLoader, palette, ::playList)
+                    subAlbums != null -> AlbumGridView(subAlbums!!, api, imageLoader, palette) { album ->
+                        subTitle = album.title
+                        scope.launch {
+                            subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
+                        }
+                    }
+                    section == NavSection.ALBUMS -> AlbumGridView(albums, api, imageLoader, palette) { album ->
+                        subTitle = album.title
+                        scope.launch {
+                            subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
+                        }
+                    }
+                    section == NavSection.ALL_SONGS || section == NavSection.FAVORITES || section == NavSection.RECENT ->
+                        TrackListView(tracks, api, imageLoader, palette, ::playList)
+                    section == NavSection.ARTISTS -> SimpleListView(
+                        items = artists.map { it.name to "${it.albumCount} album(s)" },
+                        palette = palette,
+                        onClick = { idx ->
+                            val a = artists[idx]
+                            subTitle = a.name
                             scope.launch {
-                                tracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(a.id) }.getOrDefault(emptyList()) }
+                                subAlbums = withContext(Dispatchers.IO) { runCatching { api.getArtistAlbums(a.id) }.getOrDefault(emptyList()) }
                             }
                         }
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            AsyncImage(
-                                model = api.coverUrl(a.coverHash),
-                                imageLoader = imageLoader,
-                                contentDescription = a.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(palette.pillLight)
+                    )
+                    section == NavSection.GENRES -> SimpleListView(
+                        items = genres.map { it.name to "${it.count} album(s)" },
+                        palette = palette,
+                        onClick = { idx ->
+                            val g = genres[idx]
+                            subTitle = g.name
+                            scope.launch {
+                                subAlbums = withContext(Dispatchers.IO) { runCatching { api.getGenreAlbums(g.name) }.getOrDefault(emptyList()) }
+                            }
+                        }
+                    )
+                    section == NavSection.YEARS -> SimpleListView(
+                        items = years.map { it.year.toString() to "${it.count} album(s)" },
+                        palette = palette,
+                        onClick = { idx ->
+                            val y = years[idx]
+                            subTitle = y.year.toString()
+                            scope.launch {
+                                subAlbums = withContext(Dispatchers.IO) { runCatching { api.getYearAlbums(y.year) }.getOrDefault(emptyList()) }
+                            }
+                        }
+                    )
+                    section == NavSection.PLAYLISTS -> SimpleListView(
+                        items = playlists.map { it.name to "${it.trackCount} titre(s)" },
+                        palette = palette,
+                        onClick = { idx ->
+                            val p = playlists[idx]
+                            subTitle = p.name
+                            scope.launch {
+                                subTracks = withContext(Dispatchers.IO) { runCatching { api.getPlaylistTracks(p.id) }.getOrDefault(emptyList()) }
+                            }
+                        }
+                    )
+                    section == NavSection.SMART_PLAYLISTS -> SimpleListView(
+                        items = smartPlaylists.map { it.name to it.description },
+                        palette = palette,
+                        onClick = { idx ->
+                            val sp = smartPlaylists[idx]
+                            subTitle = sp.name
+                            scope.launch {
+                                subTracks = withContext(Dispatchers.IO) { runCatching { api.getSmartPlaylistTracks(sp.key) }.getOrDefault(emptyList()) }
+                            }
+                        }
+                    )
+                    section == NavSection.SEARCH -> {
+                        Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { q ->
+                                    searchQuery = q
+                                    if (q.trim().length >= 2) {
+                                        scope.launch {
+                                            searchResult = withContext(Dispatchers.IO) { runCatching { api.search(q.trim()) }.getOrNull() }
+                                        }
+                                    } else {
+                                        searchResult = null
+                                    }
+                                },
+                                label = { Text("Rechercher un artiste, album ou titre") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Spacer(Modifier.height(8.dp))
-                            Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = palette.fg)
-                            Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                            Spacer(Modifier.height(10.dp))
+                            val res = searchResult
+                            if (res != null) {
+                                TrackListView(res.tracks, api, imageLoader, palette, ::playList)
+                            }
                         }
                     }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(playlists) { p ->
-                    Surface(
-                        color = palette.surface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, palette.border),
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            selectedTitle = p.name
-                            scope.launch {
-                                tracks = withContext(Dispatchers.IO) { runCatching { api.getPlaylistTracks(p.id) }.getOrDefault(emptyList()) }
+                    section == NavSection.STATS -> {
+                        val s = stats
+                        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (s != null) {
+                                StatCard("TITRES", s.totalTracks.toString(), palette)
+                                StatCard("ALBUMS", s.totalAlbums.toString(), palette)
+                                StatCard("ARTISTES", s.totalArtists.toString(), palette)
+                                val hours = s.totalDurationMs / 3600000
+                                StatCard("DURÉE TOTALE", "${hours}h", palette)
                             }
                         }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.QueueMusic, contentDescription = null, tint = palette.accent)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = palette.fg)
-                                Text("${p.trackCount} titres", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
+                    section == NavSection.SETTINGS -> {
+                        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("THÈME VISUEL", style = MaterialTheme.typography.labelMedium, color = palette.muted)
+                            GalaxiePalettes.values.forEach { p ->
+                                val active = p.id == palette.id
+                                Surface(
+                                    color = if (active) palette.pillDark else palette.pillLight,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable { onSelectTheme(p.id) }
+                                ) {
+                                    Text(
+                                        p.label,
+                                        color = if (active) palette.pillDarkFg else palette.fg,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
                             }
+                            Spacer(Modifier.height(12.dp))
+                            Text("SERVEUR CONNECTÉ", style = MaterialTheme.typography.labelMedium, color = palette.muted)
+                            Text(api.store.serverUrl, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
+                            Text("Utilisateur : ${api.store.username}", style = MaterialTheme.typography.bodySmall, color = palette.muted)
                         }
                     }
                 }
@@ -636,38 +661,170 @@ fun LibraryScreen(
         }
     }
 
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            containerColor = palette.surface,
-            title = { Text("THÈME GALAXIE", style = MaterialTheme.typography.titleMedium, color = palette.fg) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Palettes.values.forEach { p ->
-                        val active = p.id == palette.id
-                        Surface(
-                            color = if (active) palette.pillDark else palette.pillLight,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelectTheme(p.id)
-                                    showThemeDialog = false
-                                }
-                        ) {
-                            Text(
-                                p.label,
-                                color = if (active) palette.pillDarkFg else palette.fg,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                            )
-                        }
+    if (showFullPlayer && controller != null) {
+        FullPlayerSheet(
+            api = api,
+            controller = controller,
+            imageLoader = imageLoader,
+            palette = palette,
+            isPlaying = isPlaying,
+            title = currentTitle,
+            artist = currentArtist,
+            artUri = currentArtUri,
+            onDismiss = { showFullPlayer = false }
+        )
+    }
+}
+
+@Composable
+private fun DrawerSectionHeader(label: String, palette: GalaxiePalette) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = palette.muted,
+        modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun DrawerNavRow(label: String, icon: ImageVector, selected: Boolean, palette: GalaxiePalette, onClick: () -> Unit) {
+    Surface(
+        color = if (selected) palette.pillLight else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, null, tint = if (selected) palette.accent else palette.muted, modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
+        }
+    }
+}
+
+@Composable
+private fun AlbumGridView(
+    albums: List<AlbumDto>,
+    api: GalaxieApi,
+    imageLoader: ImageLoader,
+    palette: GalaxiePalette,
+    onAlbumClick: (AlbumDto) -> Unit
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(albums) { a ->
+            Surface(
+                color = palette.surface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier.fillMaxWidth().clickable { onAlbumClick(a) }
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    AsyncImage(
+                        model = api.coverUrl(a.coverHash),
+                        imageLoader = imageLoader,
+                        contentDescription = a.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(palette.pillLight)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = palette.fg)
+                    Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackListView(
+    tracks: List<TrackDto>,
+    api: GalaxieApi,
+    imageLoader: ImageLoader,
+    palette: GalaxiePalette,
+    onPlay: (List<TrackDto>, Int) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(tracks) { idx, t ->
+            Surface(
+                color = palette.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier.fillMaxWidth().clickable { onPlay(tracks, idx) }
+            ) {
+                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(
+                        model = api.coverUrl(t.coverHash),
+                        imageLoader = imageLoader,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(palette.pillLight)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
+                        Text("${t.artist} — ${t.album}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
+                    if (t.durationMs > 0) {
+                        Text(formatDuration(t.durationMs), style = MaterialTheme.typography.bodySmall, color = palette.muted)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showThemeDialog = false }) { Text("Fermer", color = palette.accent) }
             }
-        )
+        }
+    }
+}
+
+@Composable
+private fun SimpleListView(items: List<Pair<String, String>>, palette: GalaxiePalette, onClick: (Int) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(items) { idx, (title, sub) ->
+            Surface(
+                color = palette.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier.fillMaxWidth().clickable { onClick(idx) }
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = palette.fg)
+                    if (sub.isNotBlank()) {
+                        Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, palette: GalaxiePalette) {
+    Surface(
+        color = palette.surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, palette.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = palette.muted)
+            Text(value, style = MaterialTheme.typography.headlineMedium, color = palette.accent)
+        }
     }
 }
