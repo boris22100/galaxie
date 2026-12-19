@@ -284,6 +284,7 @@ fun LibraryScreen(
     var currentArtist by remember { mutableStateOf("") }
     var currentArtUri by remember { mutableStateOf<Uri?>(null) }
     var showFullPlayer by remember { mutableStateOf(false) }
+    var useGlobeView by remember { mutableStateOf(true) }
 
     DisposableEffect(controller) {
         val listener = object : Player.Listener {
@@ -445,6 +446,15 @@ fun LibraryScreen(
                         }
                     },
                     actions = {
+                        if (section == NavSection.ALBUMS && subTitle == null) {
+                            IconButton(onClick = { useGlobeView = !useGlobeView }) {
+                                Icon(
+                                    if (useGlobeView) Icons.Default.GridView else Icons.Default.Public,
+                                    if (useGlobeView) "Vue grille" else "Vue globe 3D",
+                                    tint = palette.accent
+                                )
+                            }
+                        }
                         IconButton(onClick = { section = NavSection.SEARCH }) {
                             Icon(Icons.Default.Search, "Rechercher", tint = palette.fg)
                         }
@@ -532,10 +542,17 @@ fun LibraryScreen(
                             subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
                         }
                     }
-                    section == NavSection.ALBUMS -> AlbumGridView(albums, api, imageLoader, palette) { album ->
-                        subTitle = album.title
-                        scope.launch {
-                            subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
+                    section == NavSection.ALBUMS -> {
+                        val openAlbum: (AlbumDto) -> Unit = { album ->
+                            subTitle = album.title
+                            scope.launch {
+                                subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
+                            }
+                        }
+                        if (useGlobeView) {
+                            GlobeView(albums, api, imageLoader, palette, openAlbum)
+                        } else {
+                            AlbumGridView(albums, api, imageLoader, palette, openAlbum)
                         }
                     }
                     section == NavSection.ALL_SONGS || section == NavSection.FAVORITES || section == NavSection.RECENT ->

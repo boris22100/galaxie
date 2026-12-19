@@ -1,10 +1,16 @@
 package fr.borismallach.galaxie.media
 
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -17,19 +23,25 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import fr.borismallach.galaxie.data.GalaxieApi
 import fr.borismallach.galaxie.data.TrackDto
+import java.io.File
 import java.util.concurrent.Executors
 
+@OptIn(UnstableApi::class)
 class GalaxieMediaService : MediaLibraryService() {
 
     private lateinit var api: GalaxieApi
     private lateinit var player: ExoPlayer
+    private var mediaCache: SimpleCache? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     companion object {
         const val ROOT_ID = "galaxie_root"
         const val NODE_ALBUMS = "node_albums"
+        const val NODE_ARTISTS = "node_artists"
+        const val NODE_GENRES = "node_genres"
         const val NODE_PLAYLISTS = "node_playlists"
+        const val NODE_SMART_PLAYLISTS = "node_smart_playlists"
         const val NODE_FAVORITES = "node_favorites"
         const val NODE_RECENT = "node_recent"
         const val NODE_RANDOM = "node_random"
@@ -39,14 +51,24 @@ class GalaxieMediaService : MediaLibraryService() {
         super.onCreate()
         api = GalaxieApi(this)
 
-        val dataSourceFactory = OkHttpDataSource.Factory(api.httpClient)
+        val cacheDir = File(cacheDir, "galaxie_audio_cache")
+        val evictor = LeastRecentlyUsedCacheEvictor(512L * 1024L * 1024L) // 512 Mo
+        val dbProvider = StandaloneDatabaseProvider(this)
+        mediaCache = SimpleCache(cacheDir, evictor, dbProvider)
+
+        val upstreamFactory = OkHttpDataSource.Factory(api.httpClient)
+        val cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(mediaCache!!)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -62,6 +84,8 @@ class GalaxieMediaService : MediaLibraryService() {
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         player.release()
+        mediaCache?.release()
+        mediaCache = null
         ioExecutor.shutdown()
         super.onDestroy()
     }
@@ -118,7 +142,10 @@ class GalaxieMediaService : MediaLibraryService() {
                     val items: List<MediaItem> = when {
                         parentId == ROOT_ID -> listOf(
                             browsableItem(NODE_ALBUMS, "Albums"),
+                            browsableItem(NODE_ARTISTS, "Artistes"),
+                            browsableItem(NODE_GENRES, "Genres"),
                             browsableItem(NODE_PLAYLISTS, "Playlists"),
+                            browsableItem(NODE_SMART_PLAYLISTS, "Playlists intelligentes"),
                             browsableItem(NODE_FAVORITES, "Favoris"),
                             browsableItem(NODE_RECENT, "Écoutés récemment"),
                             browsableItem(NODE_RANDOM, "Aléatoire")
@@ -127,12 +154,33 @@ class GalaxieMediaService : MediaLibraryService() {
                         parentId == NODE_ALBUMS -> api.getAlbums().map {
                             browsableItem("album:${it.id}", it.title, it.artist, api.coverUrl(it.coverHash)?.let(Uri::parse))
                         }
+                        parentId == NODE_ARTISTS -> api.getArtists().map {
+                            browsableItem("artist:${it.id}", it.name, "${it.albumCount} album(s)")
+                        }
+                        parentId == NODE_GENRES -> api.getGenres().map {
+                            browsableItem("genre:${it.name}", it.name, "${it.count} album(s)")
+                        }
                         parentId == NODE_PLAYLISTS -> api.getPlaylists().map {
                             browsableItem("playlist:${it.id}", it.name, "${it.trackCount} titres")
+                        }
+                        parentId == NODE_SMART_PLAYLISTS -> api.getSmartPlaylists().map {
+                            browsableItem("smart:${it.key}", it.name, it.description)
                         }
                         parentId == NODE_FAVORITES -> api.getFavorites().map(::trackToMediaItem)
                         parentId == NODE_RECENT -> api.getRecent().map(::trackToMediaItem)
                         parentId == NODE_RANDOM -> api.getRandomTracks().map(::trackToMediaItem)
+                        parentId.startsWith("artist:") -> {
+                            val id = parentId.removePrefix("artist:").toLong()
+                            api.getArtistAlbums(id).map {
+                                browsableItem("album:${it.id}", it.title, it.artist, api.coverUrl(it.coverHash)?.let(Uri::parse))
+                            }
+                        }
+                        parentId.startsWith("genre:") -> {
+                            val name = parentId.removePrefix("genre:")
+                            api.getGenreAlbums(name).map {
+                                browsableItem("album:${it.id}", it.title, it.artist, api.coverUrl(it.coverHash)?.let(Uri::parse))
+                            }
+                        }
                         parentId.startsWith("album:") -> {
                             val id = parentId.removePrefix("album:").toLong()
                             api.getAlbumTracks(id).map(::trackToMediaItem)
@@ -140,6 +188,10 @@ class GalaxieMediaService : MediaLibraryService() {
                         parentId.startsWith("playlist:") -> {
                             val id = parentId.removePrefix("playlist:").toLong()
                             api.getPlaylistTracks(id).map(::trackToMediaItem)
+                        }
+                        parentId.startsWith("smart:") -> {
+                            val key = parentId.removePrefix("smart:")
+                            api.getSmartPlaylistTracks(key).map(::trackToMediaItem)
                         }
                         else -> emptyList()
                     }
