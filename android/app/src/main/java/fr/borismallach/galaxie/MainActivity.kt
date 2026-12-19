@@ -55,6 +55,7 @@ import fr.borismallach.galaxie.data.*
 import fr.borismallach.galaxie.media.GalaxieMediaService
 import fr.borismallach.galaxie.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -285,6 +286,17 @@ fun LibraryScreen(
     var currentArtUri by remember { mutableStateOf<Uri?>(null) }
     var showFullPlayer by remember { mutableStateOf(false) }
     var useGlobeView by remember { mutableStateOf(true) }
+    var sleepMinutesLeft by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(sleepMinutesLeft) {
+        if (sleepMinutesLeft > 0) {
+            delay(60_000L)
+            sleepMinutesLeft -= 1
+            if (sleepMinutesLeft == 0) {
+                controller?.pause()
+            }
+        }
+    }
 
     DisposableEffect(controller) {
         val listener = object : Player.Listener {
@@ -650,30 +662,14 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    section == NavSection.SETTINGS -> {
-                        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("THÈME VISUEL", style = MaterialTheme.typography.labelMedium, color = palette.muted)
-                            GalaxiePalettes.values.forEach { p ->
-                                val active = p.id == palette.id
-                                Surface(
-                                    color = if (active) palette.pillDark else palette.pillLight,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.fillMaxWidth().clickable { onSelectTheme(p.id) }
-                                ) {
-                                    Text(
-                                        p.label,
-                                        color = if (active) palette.pillDarkFg else palette.fg,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Text("SERVEUR CONNECTÉ", style = MaterialTheme.typography.labelMedium, color = palette.muted)
-                            Text(api.store.serverUrl, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
-                            Text("Utilisateur : ${api.store.username}", style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                        }
-                    }
+                    section == NavSection.SETTINGS -> SettingsScreen(
+                        api = api,
+                        palette = palette,
+                        sleepMinutesLeft = sleepMinutesLeft,
+                        onSetSleepTimer = { sleepMinutesLeft = it },
+                        onSelectTheme = onSelectTheme,
+                        onLogout = onLogout
+                    )
                 }
             }
         }

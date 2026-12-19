@@ -21,6 +21,10 @@ class SessionStore(context: Context) {
         get() = prefs.getString("theme", "bowiz") ?: "bowiz"
         set(value) = prefs.edit().putString("theme", value).apply()
 
+    var streamQuality: String
+        get() = prefs.getString("stream_quality", "original") ?: "original"
+        set(value) = prefs.edit().putString("stream_quality", value).apply()
+
     fun isLoggedIn(): Boolean = serverUrl.isNotBlank() && cookieHeader.isNotBlank()
 
     fun clear() {

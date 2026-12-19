@@ -167,14 +167,6 @@ var migrations = []migration{
 				PRIMARY KEY (user_id, track_id)
 			);
 
-			CREATE TABLE IF NOT EXISTS user_scrobble_settings (
-				user_id  INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-				provider TEXT NOT NULL DEFAULT 'listenbrainz',
-				endpoint TEXT NOT NULL DEFAULT '[https://api.listenbrainz.org](https://api.listenbrainz.org)',
-				token    TEXT NOT NULL DEFAULT '',
-				enabled  INTEGER NOT NULL DEFAULT 0
-			);
-
 			CREATE TABLE IF NOT EXISTS shares (
 				token      TEXT PRIMARY KEY,
 				user_id    INTEGER NOT NULL,
@@ -245,7 +237,6 @@ var migrations = []migration{
 				`DELETE FROM shares WHERE user_id NOT IN (SELECT id FROM users)`,
 				`DELETE FROM user_favorites WHERE user_id NOT IN (SELECT id FROM users)`,
 				`DELETE FROM user_plays WHERE user_id NOT IN (SELECT id FROM users)`,
-				`DELETE FROM user_scrobble_settings WHERE user_id NOT IN (SELECT id FROM users)`,
 				`DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)`,
 				`DELETE FROM shares WHERE kind = 'playlist' AND target_id NOT IN (SELECT id FROM playlists)`,
 				`DELETE FROM shares WHERE kind = 'album' AND target_id NOT IN (SELECT id FROM albums)`,

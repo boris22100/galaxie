@@ -9,7 +9,6 @@ import { openStatsViewPanel } from './ui/stats';
 import { closeModal, modalActions, modalBody, modalOverlay, modalTitle, openConfirmModal } from './ui/modals';
 import { applyEqGains, audioCtx, ensureAudioGraph, eqGains, hasActiveEq, initEqualizer, openEqualizerView } from './audio/equalizer';
 import { createCircleAlphaMap, fallbackTexture, getCoverTexture, texLoader } from './engine/textures';
-import { renderScrobbleSettings } from './ui/scrobble';
 import { renderUserSessions as renderUserSessionsView } from './ui/sessions';
 import { renderAdminUsers as renderAdminUsersView } from './admin/users';
 import { showToast } from './ui/toast';
@@ -836,7 +835,6 @@ function openSettingsView() {
       <button id="btn-cleanup-orphans" class="pill pill-light">🧹 NETTOYER ORPHELINS</button>
     </div>
     <div id="scan-result" class="list-sub"></div>
-    <div id="scrobble-settings-section"></div>
     <div id="user-sessions-section"></div>
     <div id="admin-users-section"></div>
   `;
@@ -975,7 +973,6 @@ function openSettingsView() {
     }
   });
   pollStatus();
-  renderScrobbleSettings();
   renderUserSessions();
   renderAdminUsers();
 
@@ -1878,7 +1875,6 @@ if (authServerInput && isNativeApp()) {
 window.addEventListener('beforeunload', () => savePlaybackState(true));
 
 
-// --- v0.7.3 : Configuration Scrobbling côté serveur (ListenBrainz / Maloja) ---
 
 
 // --- v0.7.4 : Édition de piste, Renommage playlist & Raccourcis clavier ---

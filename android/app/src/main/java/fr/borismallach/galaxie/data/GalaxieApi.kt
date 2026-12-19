@@ -87,7 +87,14 @@ class GalaxieApi(context: Context) {
         }
         .build()
 
-    fun streamUrl(trackId: Long): String = "${store.serverUrl}/api/v1/stream/$trackId"
+    fun streamUrl(trackId: Long): String {
+        val q = store.streamQuality
+        return if (q == "original" || q.isBlank()) {
+            "${store.serverUrl}/api/v1/stream/$trackId"
+        } else {
+            "${store.serverUrl}/api/v1/stream/$trackId?quality=$q"
+        }
+    }
 
     fun coverUrl(coverHash: String): String? =
         if (coverHash.isNotBlank()) "${store.serverUrl}/api/v1/covers/$coverHash" else null
@@ -249,6 +256,10 @@ class GalaxieApi(context: Context) {
 
     fun markPlayed(trackId: Long) {
         runCatching { postEmpty("/api/v1/tracks/$trackId/play") }
+    }
+
+    fun triggerScan(): Result<Unit> = runCatching {
+        postEmpty("/api/v1/admin/scan")
     }
 
     private fun parseAlbums(arr: JSONArray): List<AlbumDto> = List(arr.length()) { i ->

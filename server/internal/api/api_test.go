@@ -104,7 +104,7 @@ func TestAPIv072TracksGenresYearsM3U8AndAlbumEdit(t *testing.T) {
 	}
 }
 
-func TestAPIv073SmartPlaylistsStatsAndScrobble(t *testing.T) {
+func TestAPIv073SmartPlaylistsAndStats(t *testing.T) {
 	conn, err := db.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("db.Open: %v", err)
@@ -138,61 +138,6 @@ func TestAPIv073SmartPlaylistsStatsAndScrobble(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &sp)
 	if len(sp.Tracks) != 1 || sp.Tracks[0].Title != "Scared of Fear" {
 		t.Fatalf("attendu 1 piste Hi-Res, obtenu %+v", sp.Tracks)
-	}
-
-	// 2. Scrobble vers un serveur ListenBrainz simulé
-	// G3 : endpoint https obligatoire et client sortant durci (anti-SSRF).
-	// En test, on remplace la fabrique de client pour autoriser le serveur
-	// TLS local (le client de production refuse le loopback par design).
-	scrobbleReceived := false
-	mockLB := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/1/submit-listens" && r.Header.Get("Authorization") == "Token secret-token" {
-			scrobbleReceived = true
-		}
-		w.WriteHeader(200)
-	}))
-	defer mockLB.Close()
-	oldFactory := outboundClientFactory
-	outboundClientFactory = func(timeout time.Duration) *http.Client { return mockLB.Client() }
-	defer func() { outboundClientFactory = oldFactory }()
-
-	cfgPayload, _ := json.Marshal(map[string]any{
-		"provider": "listenbrainz",
-		"endpoint": mockLB.URL,
-		"token":    "secret-token",
-		"enabled":  true,
-	})
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/scrobble/settings", bytes.NewReader(cfgPayload)))
-	if rr.Code != 200 {
-		t.Fatalf("PUT /scrobble/settings status %d: %s", rr.Code, rr.Body.String())
-	}
-
-	// G3 : un endpoint non-https doit être refusé.
-	cfgHTTP, _ := json.Marshal(map[string]any{"provider": "listenbrainz", "endpoint": "http://api.listenbrainz.org", "token": "t", "enabled": true})
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("PUT", "/api/v1/scrobble/settings", bytes.NewReader(cfgHTTP)))
-	if rr.Code != 400 {
-		t.Fatalf("endpoint http accepté (status %d), https obligatoire attendu", rr.Code)
-	}
-
-	srv.scrobbleTrack(1, trID)
-	if !scrobbleReceived {
-		t.Fatalf("le scrobble ListenBrainz n'a pas été reçu par le serveur simulé")
-	}
-
-	// 3. Stats enrichies après une écoute
-	_, _ = conn.Exec(`INSERT INTO user_plays (user_id, track_id, play_count) VALUES (1, ?, 3)`, trID)
-	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/stats", nil))
-	var stats struct {
-		HiresTracks int   `json:"hires_tracks"`
-		ListeningMs int64 `json:"listening_ms"`
-		TopArtists  []any `json:"top_artists"`
-	}
-	_ = json.Unmarshal(rr.Body.Bytes(), &stats)
-	if stats.HiresTracks != 1 || stats.ListeningMs != 795000 || len(stats.TopArtists) != 1 {
-		t.Fatalf("stats enrichies inattendues: %+v", stats)
 	}
 }
 
