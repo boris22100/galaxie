@@ -1,4 +1,4 @@
-const CACHE_NAME = 'galaxie-v1.0.0';
+const CACHE_NAME = 'galaxie-v1.1.3';
 const COVER_CACHE = 'galaxie-covers-v1';
 const OFFLINE_AUDIO_CACHE = 'galaxie-offline-audio-v1';
 const OFFLINE_API_CACHE = 'galaxie-offline-api-v1';

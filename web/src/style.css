@@ -661,3 +661,6 @@ html, body {
   border-color: var(--accent, #2dd4bf);
   box-shadow: 0 -2px 0 0 var(--accent, #2dd4bf);
 }
+
+.nav-item { display: flex; align-items: center; gap: 10px; }
+.nav-icon { flex-shrink: 0; opacity: 0.82; }
