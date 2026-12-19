@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/md5"
 	"database/sql"
@@ -102,8 +101,6 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/smart-playlists", s.handleSmartPlaylists)
 	mux.HandleFunc("GET /api/v1/smart-playlists/{key}", s.handleSmartPlaylistTracks)
-	mux.HandleFunc("GET /api/v1/scrobble/settings", s.handleGetScrobbleSettings)
-	mux.HandleFunc("PUT /api/v1/scrobble/settings", s.handleSaveScrobbleSettings)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.handleStream)
 	mux.HandleFunc("POST /api/v1/admin/scan", s.handleScan)
