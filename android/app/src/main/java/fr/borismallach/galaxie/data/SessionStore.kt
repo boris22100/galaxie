@@ -17,6 +17,10 @@ class SessionStore(context: Context) {
         get() = prefs.getString("username", "") ?: ""
         set(value) = prefs.edit().putString("username", value).apply()
 
+    var theme: String
+        get() = prefs.getString("theme", "bowiz") ?: "bowiz"
+        set(value) = prefs.edit().putString("theme", value).apply()
+
     fun isLoggedIn(): Boolean = serverUrl.isNotBlank() && cookieHeader.isNotBlank()
 
     fun clear() {
