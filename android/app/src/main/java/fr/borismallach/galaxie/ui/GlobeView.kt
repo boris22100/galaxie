@@ -106,8 +106,8 @@ fun GlobeView(
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, gestureZoom, _ ->
                     lastInteractionMs = System.currentTimeMillis()
-                    rotY += pan.x * 0.006f
-                    rotX = (rotX - pan.y * 0.006f).coerceIn(-1.25f, 1.25f)
+                    rotY -= pan.x * 0.006f
+                    rotX = (rotX + pan.y * 0.006f).coerceIn(-1.25f, 1.25f)
                     zoom = (zoom * gestureZoom).coerceIn(0.6f, 2.2f)
                 }
             }

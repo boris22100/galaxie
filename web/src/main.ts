@@ -1,3 +1,4 @@
+import { initWebStoryShare } from './shareCard';
 import { initWindowsWasapiBridge } from './wasapi';
 import { openQueueViewPanel } from './ui/queue';
 import { openSearchViewPanel } from './ui/search';
@@ -2197,3 +2198,5 @@ function openSearchView() {
 }
 
 initWindowsWasapiBridge();
+
+initWebStoryShare();

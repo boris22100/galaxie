@@ -48,6 +48,7 @@ fun WebStylePlayerBar(
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showShareSheet by remember { mutableStateOf(false) }
 
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -153,7 +154,7 @@ fun WebStylePlayerBar(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SpinningDisc(artUri, imageLoader, palette, isPlaying, spinAngle, 52)
+                        Box(modifier = Modifier.clickable { showShareSheet = true }) { SpinningDisc(artUri, imageLoader, palette, isPlaying, spinAngle, 52) }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -287,6 +288,18 @@ fun WebStylePlayerBar(
                 }
             }
         }
+    }
+
+
+    if (showShareSheet) {
+        ShareStorySheet(
+            title = title,
+            artist = artist,
+            artUri = artUri,
+            imageLoader = imageLoader,
+            palette = palette,
+            onDismiss = { showShareSheet = false }
+        )
     }
 
     if (showQueueSheet && controller != null) {
