@@ -4,6 +4,26 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.5.0] - 2026-12-26
+
+### Desktop (Tauri v2 — Windows & Linux)
+- **Instance unique** : un second lancement de Galaxie ramène la fenêtre existante au premier plan au lieu d'ouvrir une deuxième instance.
+- **Position/taille de fenêtre mémorisées** entre les sessions (plugin window-state, sauvegarde aussi au passage en tray).
+- **Suppression du flash blanc au démarrage** (fond de fenêtre assorti au thème).
+- **Raccourcis clavier in-app** : `Espace` lecture/pause, `Ctrl+K` / `Ctrl+F` recherche, `Ctrl+→` / `Ctrl+←` piste suivante/précédente.
+- **Réglage « Fermer »** : réduire au tray (défaut) ou quitter vraiment — Paramètres › Bureau.
+- **Démarrage automatique avec la session** (toggle dans Paramètres › Bureau).
+- **SMTC Windows** (System Media Transport Controls) : Galaxie apparaît dans l'overlay média de Windows avec titre, artiste, album, **pochette** et boutons lecture/pause/précédent/suivant fonctionnels.
+- **WASAPI Exclusif — résilience** : le thread audio signale la perte du périphérique (veille, casque débranché, changement de config) et la dernière lecture est relancée automatiquement à la reprise (+ commande de relance manuelle).
+- **Tray Linux tolérant** : l'absence d'appindicator (GNOME sans extension) ne bloque plus le démarrage, message informatif en console.
+- **Vérification de mise à jour** intégrée (Paramètres › Bureau) : compare la version installée à la dernière release GitHub.
+- **Deep link `galaxie://`** : `galaxie://server?url=https://...` pré-remplit et configure l'URL du serveur au premier lancement.
+
+### Android
+- Version d'affichage des Paramètres synchronisée (v1.5.0).
+
+---
+
 ## [1.4.4] - 2026-12-26
 
 ### Android

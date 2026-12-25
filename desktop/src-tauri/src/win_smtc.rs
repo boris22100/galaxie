@@ -1,0 +1,98 @@
+#![cfg(target_os = "windows")]
+
+// Intégration SMTC (System Media Transport Controls) : Galaxie apparaît
+// dans l'overlay média de Windows (flyout volume, panneau Game Bar) avec
+// titre, artiste, pochette et boutons Play/Pause/Précédent/Suivant.
+
+use std::sync::OnceLock;
+use tauri::{Emitter, Manager};
+use windows::core::{factory, HSTRING};
+use windows::Foundation::{TypedEventHandler, Uri};
+use windows::Media::{
+    MediaPlaybackType, PlaybackStatus, SystemMediaTransportControls,
+    SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+    SystemMediaTransportControlsInterop,
+};
+use windows::Storage::Streams::RandomAccessStreamReference;
+
+static SMTC: OnceLock<SystemMediaTransportControls> = OnceLock::new();
+
+pub fn init(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+
+    unsafe {
+        let interop: SystemMediaTransportControlsInterop =
+            match factory::<SystemMediaTransportControls, SystemMediaTransportControlsInterop>() {
+                Ok(i) => i,
+                Err(_) => return,
+            };
+        let smtc = match interop.GetForWindow(hwnd) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+
+        let _ = smtc.SetIsEnabled(true);
+        let _ = smtc.SetIsPlayEnabled(true);
+        let _ = smtc.SetIsPauseEnabled(true);
+        let _ = smtc.SetIsNextEnabled(true);
+        let _ = smtc.SetIsPreviousEnabled(true);
+
+        // Boutons de l'overlay média → mêmes actions que le tray / clavier
+        let app_handle = app.clone();
+        let handler =
+            TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportButtonPressedEventArgs>::new(
+                move |_sender, args| {
+                    if let Some(args) = args {
+                        if let Ok(btn) = args.Button() {
+                            let action = match btn {
+                                SystemMediaTransportControlsButton::Play => Some("play-pause"),
+                                SystemMediaTransportControlsButton::Pause => Some("play-pause"),
+                                SystemMediaTransportControlsButton::Next => Some("next"),
+                                SystemMediaTransportControlsButton::Previous => Some("prev"),
+                                _ => None,
+                            };
+                            if let Some(act) = action {
+                                let _ = app_handle.emit("galaxie://media-action", act);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            );
+        let _ = smtc.ButtonPressed(&handler);
+
+        let _ = SMTC.set(smtc);
+    }
+}
+
+pub fn update_track(title: &str, artist: &str, album: &str, cover_url: &str, playing: bool) {
+    let Some(smtc) = SMTC.get() else { return };
+    unsafe {
+        let _ = smtc.SetPlaybackStatus(if playing {
+            PlaybackStatus::Playing
+        } else {
+            PlaybackStatus::Paused
+        });
+
+        let Ok(du) = smtc.DisplayUpdater() else { return };
+        let _ = du.SetType(MediaPlaybackType::Music);
+        if let Ok(mp) = du.MusicProperties() {
+            let _ = mp.SetTitle(&HSTRING::from(title));
+            let _ = mp.SetArtist(&HSTRING::from(artist));
+            let _ = mp.SetAlbumTitle(&HSTRING::from(album));
+        }
+        if !cover_url.is_empty() {
+            if let Ok(uri) = Uri::CreateUri(&HSTRING::from(cover_url)) {
+                if let Ok(thumb) = RandomAccessStreamReference::CreateFromUri(&uri) {
+                    let _ = du.SetThumbnail(&thumb);
+                }
+            }
+        }
+        let _ = du.Update();
+    }
+}
