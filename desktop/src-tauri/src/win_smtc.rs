@@ -35,7 +35,7 @@ pub fn init(app: &tauri::AppHandle) {
                 Ok(i) => i,
                 Err(_) => return,
             };
-        let smtc = match interop.GetForWindow(&HWND(hwnd_raw)) {
+        let smtc = match interop.GetForWindow(HWND(hwnd_raw)) {
             Ok(c) => c,
             Err(_) => return,
         };
