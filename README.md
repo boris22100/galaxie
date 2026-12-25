@@ -108,6 +108,13 @@ Projet distribué sous licence **MIT** — voir [LICENSE](./LICENSE).
 | `GALAXIE_S3_REGION` | `""` | Région S3 (ex. `fr-par`, `gra`, `us-east-1`). |
 | `GALAXIE_S3_PREFIX` | `""` | Sous-dossier optionnel dans le bucket (ex. `music/`). |
 | `GALAXIE_S3_USE_SSL` | `true` | Mettre `false` ou `0` uniquement pour un MinIO/Garage local sans TLS. |
+| `GALAXIE_S3_PRESIGN_SCAN` | `10m` | Durée des URL présignées utilisées par le scanner pour lire les métadonnées (durée Go, ex. `10m`, `1h`). |
+| `GALAXIE_S3_PRESIGN_TRANSCODE` | `15m` | Durée des URL présignées passées à ffmpeg pour le transcodage (durée Go, plafonnée à 7 jours). |
+| `GALAXIE_BACKUP_S3` | `1` (si S3) | Sauvegarde automatique SQLite → S3 (`backups/` du bucket). Mettre `0` pour désactiver. |
+| `GALAXIE_BACKUP_INTERVAL` | `24h` | Fréquence de la sauvegarde automatique (durée Go ; `0`/`off` = désactivé). Une sauvegarde part aussi au démarrage. |
+| `GALAXIE_BACKUP_RETENTION` | `7` | Nombre de sauvegardes `.db` conservées dans le bucket ; les plus anciennes sont supprimées. |
+
+> **Note S3** : au démarrage, Galaxie vérifie l'accessibilité du bucket et logue un diagnostic clair (bucket introuvable, identifiants refusés…). En mode S3, le watcher local est automatiquement désactivé (`GALAXIE_WATCH` inutile). La sauvegarde manuelle `GET /api/v1/admin/backup` téléverse également une copie du snapshot vers `backups/` quand S3 est actif.
 
 ### Exemple de Healthcheck Docker (`/healthz`)
 

@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/boris22100/galaxie/internal/storage"
 	"github.com/boris22100/galaxie/internal/version"
 )
 
@@ -44,6 +47,20 @@ func (s *Server) handleAdminBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filename := fmt.Sprintf("galaxie-backup-%s.db", time.Now().UTC().Format("20060102-150405"))
+
+	// Si S3 est actif : copie de secours du même snapshot vers le bucket
+	// (best effort — un échec n'empêche pas le téléchargement local).
+	if storage.IsS3Enabled() {
+		upCtx, upCancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		key := storage.BackupPrefix() + filename
+		if err := storage.PutObject(upCtx, key, tmpPath); err != nil {
+			log.Printf("⚠️ Backup : copie S3 de %s échouée : %v", key, err)
+		} else {
+			log.Printf("☁️ Backup : copie S3 envoyée (%s)", key)
+		}
+		upCancel()
+	}
+
 	w.Header().Set("Content-Type", "application/vnd.sqlite3")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("Cache-Control", "no-store")

@@ -27,6 +27,10 @@ services:
       # - GALAXIE_S3_REGION=fr-par
       # - GALAXIE_S3_PREFIX=
       # - GALAXIE_S3_USE_SSL=true
+      # --- Sauvegarde automatique SQLite vers S3 (actif par défaut si S3) ---
+      # - GALAXIE_BACKUP_S3=1
+      # - GALAXIE_BACKUP_INTERVAL=24h
+      # - GALAXIE_BACKUP_RETENTION=7
     volumes:
       - ./data:/data
       - ./music:/music:ro
