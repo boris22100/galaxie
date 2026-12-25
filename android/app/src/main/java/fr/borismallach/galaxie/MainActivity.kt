@@ -214,6 +214,14 @@ fun LoginScreen(api: GalaxieApi, palette: GalaxiePalette, onLoggedIn: () -> Unit
                     placeholder = { Text("https://musique.exemple.fr") },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
+                if (url.trim().lowercase().startsWith("http://")) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "⚠️ Connexion non chiffrée (http) : ta session transite en clair sur le réseau. Privilégie https dès que possible.",
+                        color = Color(0xFFFBBF24),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = user, onValueChange = { user = it },
