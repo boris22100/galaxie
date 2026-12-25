@@ -25,6 +25,12 @@ import (
 	"github.com/boris22100/galaxie/internal/version"
 )
 
+// IsAudioExt indique si une extension de fichier (avec point, insensible à
+// la casse) est un format audio reconnu par le scanner.
+func IsAudioExt(ext string) bool {
+	return audioExts[strings.ToLower(ext)]
+}
+
 var audioExts = map[string]bool{
 	".flac": true, ".mp3": true, ".opus": true, ".ogg": true,
 	".m4a": true, ".wav": true, ".aac": true, ".alac": true,

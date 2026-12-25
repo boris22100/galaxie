@@ -111,5 +111,6 @@ Les routes `/api/v1/admin/*` et `/api/v1/auth/users*` nécessitent le rôle `adm
 | `POST` | `/api/v1/admin/albums/{id}/cover` | Remplace la pochette d'un album. |
 | `PUT` | `/api/v1/admin/tracks/{id}` | Édite les métadonnées d'une piste. |
 | `POST` | `/api/v1/admin/cleanup-orphans` | Supprime les albums/artistes/pochettes orphelins. |
-| `GET` | `/api/v1/admin/backup` | Télécharge un snapshot SQLite cohérent (`VACUUM INTO`) de `galaxie.db`. |
+| `GET` | `/api/v1/admin/backup` | Télécharge un snapshot SQLite cohérent (`VACUUM INTO`) de `galaxie.db`. En S3, en dépose aussi une copie dans `backups/`. |
+| `POST` | `/api/v1/admin/upload` | Téléverse un fichier audio vers la bibliothèque (S3 ou disque local). Multipart : champ `file` (un fichier par requête, 512 Mo max) + champ `path` optionnel (dossier ou chemin relatif, ex. `Artiste/Album/`). Extension audio obligatoire ; admin uniquement. |
 | `POST` | `/api/v1/admin/purge-cache` | Purge les caches temporaires/transcodage et tronque le WAL SQLite. |

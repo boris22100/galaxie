@@ -235,6 +235,23 @@ func PutObject(ctx context.Context, key, localPath string) error {
 	return err
 }
 
+// PutLibraryObject téléverse un fichier audio vers la bibliothèque S3 :
+// clé = préfixe bibliothèque + chemin relatif. Le Content-Type est déduit
+// de l'extension (détection minio par défaut sinon octet-stream).
+func PutLibraryObject(ctx context.Context, relPath, localPath string) error {
+	if defaultS3 == nil {
+		return fmt.Errorf("stockage S3 non initialisé")
+	}
+	relPath = strings.TrimPrefix(strings.ReplaceAll(relPath, "\\", "/"), "/")
+	key := strings.TrimSuffix(defaultS3.prefix, "/")
+	if key != "" {
+		key += "/"
+	}
+	key += relPath
+	_, err := defaultS3.client.FPutObject(ctx, defaultS3.bucket, key, localPath, minio.PutObjectOptions{})
+	return err
+}
+
 // RemoveObject supprime un objet du bucket.
 func RemoveObject(ctx context.Context, key string) error {
 	if defaultS3 == nil {

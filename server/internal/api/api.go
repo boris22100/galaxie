@@ -110,6 +110,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/admin/albums/{id}/cover", s.handleUpdateAlbumCover)
 	mux.HandleFunc("PUT /api/v1/admin/tracks/{id}", s.handleUpdateTrack)
 	mux.HandleFunc("POST /api/v1/admin/cleanup-orphans", s.handleCleanupOrphans)
+	mux.HandleFunc("POST /api/v1/admin/upload", s.handleAdminUpload)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /api/v1/admin/backup", s.handleAdminBackup)
 	mux.HandleFunc("POST /api/v1/admin/purge-cache", s.handleAdminPurgeCache)

@@ -121,7 +121,7 @@ Projet distribué sous licence **MIT** — voir [LICENSE](./LICENSE).
 | `GALAXIE_BACKUP_INTERVAL` | `24h` | Fréquence de la sauvegarde automatique (durée Go ; `0`/`off` = désactivé). Une sauvegarde part aussi au démarrage. |
 | `GALAXIE_BACKUP_RETENTION` | `7` | Nombre de sauvegardes `.db` conservées dans le bucket ; les plus anciennes sont supprimées. |
 
-> **Note S3** : au démarrage, Galaxie vérifie l'accessibilité du bucket et logue un diagnostic clair (bucket introuvable, identifiants refusés…). En mode S3, le watcher local est automatiquement désactivé (`GALAXIE_WATCH` inutile). La sauvegarde manuelle `GET /api/v1/admin/backup` téléverse également une copie du snapshot vers `backups/` quand S3 est actif.
+> **Note S3** : au démarrage, Galaxie vérifie l'accessibilité du bucket et logue un diagnostic clair (bucket introuvable, identifiants refusés…). En mode S3, le watcher local est automatiquement désactivé (`GALAXIE_WATCH` inutile). La sauvegarde manuelle `GET /api/v1/admin/backup` téléverse également une copie du snapshot vers `backups/` quand S3 est actif. Depuis la v1.6.0, les fichiers audio peuvent aussi être téléversés depuis l'interface (Paramètres › Maintenance) vers le bucket — ou vers `GALAXIE_MUSIC_DIR` en mode local (`POST /api/v1/admin/upload`, admin uniquement, 512 Mo max par fichier).
 
 ### Autres variables d'environnement
 
