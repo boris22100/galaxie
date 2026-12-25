@@ -22,8 +22,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.ImageLoader
+import fr.borismallach.galaxie.R
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
@@ -192,14 +194,40 @@ private suspend fun generateStoryCardUri(
         canvas.drawColor(Color.rgb(10, 32, 38))
     }
 
-    // 2. Badge GALAXIE au-dessus de la carte
+    // 2. Badge centré (logo + GALAXIE) au-dessus de la carte
     val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 44f
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         letterSpacing = 0.22f
     }
-    canvas.drawText("GALAXIE", 130f, 430f, badgePaint)
+    val badgeText = "GALAXIE"
+    val badgeTextWidth = badgePaint.measureText(badgeText)
+    val badgeLogoSize = 56f
+    val badgeGap = 18f
+    val badgeStartX = (w - badgeLogoSize - badgeGap - badgeTextWidth) / 2f
+    val badgeBaseline = 430f
+    ContextCompat.getDrawable(context, R.drawable.ic_galaxie_logo)?.let { logo ->
+        val logoRect = RectF(
+            badgeStartX,
+            badgeBaseline - 46f,
+            badgeStartX + badgeLogoSize,
+            badgeBaseline + 10f
+        )
+        val save = canvas.save()
+        canvas.clipPath(Path().apply {
+            addRoundRect(logoRect, 12f, 12f, Path.Direction.CW)
+        })
+        logo.setBounds(
+            logoRect.left.toInt(),
+            logoRect.top.toInt(),
+            logoRect.right.toInt(),
+            logoRect.bottom.toInt()
+        )
+        logo.draw(canvas)
+        canvas.restoreToCount(save)
+    }
+    canvas.drawText(badgeText, badgeStartX + badgeLogoSize + badgeGap, badgeBaseline, badgePaint)
 
     // 3. Carte centrale blanche arrondie façon Tidal
     val cardRect = RectF(120f, 470f, 960f, 1520f)
