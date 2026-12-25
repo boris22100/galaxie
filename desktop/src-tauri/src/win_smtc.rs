@@ -9,11 +9,13 @@ use tauri::{Emitter, Manager};
 use windows::core::{factory, HSTRING};
 use windows::Foundation::{TypedEventHandler, Uri};
 use windows::Media::{
-    ISystemMediaTransportControlsInterop, MediaPlaybackStatus, MediaPlaybackType,
+    MediaPlaybackStatus, MediaPlaybackType,
     SystemMediaTransportControls, SystemMediaTransportControlsButton,
     SystemMediaTransportControlsButtonPressedEventArgs,
 };
 use windows::Storage::Streams::RandomAccessStreamReference;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
 static SMTC: OnceLock<SystemMediaTransportControls> = OnceLock::new();
 
@@ -21,7 +23,9 @@ pub fn init(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let Ok(hwnd) = window.hwnd() else {
+    // HWND brut : évite tout conflit de version du crate `windows` entre
+    // tauri (HWND de tauri) et notre dépendance windows 0.58.
+    let Ok(hwnd_raw) = window.hwnd().map(|h| h.0) else {
         return;
     };
 
@@ -31,7 +35,7 @@ pub fn init(app: &tauri::AppHandle) {
                 Ok(i) => i,
                 Err(_) => return,
             };
-        let smtc = match interop.GetForWindow(hwnd) {
+        let smtc = match interop.GetForWindow(&HWND(hwnd_raw)) {
             Ok(c) => c,
             Err(_) => return,
         };
