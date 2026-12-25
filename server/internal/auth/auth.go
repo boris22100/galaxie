@@ -73,9 +73,11 @@ func NewService(db *sql.DB) *Service {
 		corsOrigins: origins,
 		loginRates:  map[string]*rateEntry{},
 	}
-	// Purge des sessions expirées au démarrage puis toutes les 6h
+	// Purge des sessions expirées au démarrage (synchrone, requêtes rapides
+	// et évite toute écriture concurrente pendant la fermeture) puis toutes
+	// les 6h en arrière-plan.
+	s.purgeExpiredSessions()
 	go func() {
-		s.purgeExpiredSessions()
 		ticker := time.NewTicker(6 * time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {

@@ -323,8 +323,8 @@ pub fn run() {
                         // Mémoriser la géométrie avant de masquer
                         #[cfg(desktop)]
                         {
-                            use tauri_plugin_window_state::WindowExt;
-                            let _ = window.save_window_state(tauri_plugin_window_state::StateFlags::all());
+                            use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+                            let _ = window.app_handle().save_window_state(StateFlags::all());
                         }
                         #[cfg(not(desktop))]
                         let _ = window;

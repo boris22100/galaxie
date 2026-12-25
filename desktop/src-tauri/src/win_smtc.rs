@@ -9,9 +9,9 @@ use tauri::{Emitter, Manager};
 use windows::core::{factory, HSTRING};
 use windows::Foundation::{TypedEventHandler, Uri};
 use windows::Media::{
-    MediaPlaybackType, PlaybackStatus, SystemMediaTransportControls,
-    SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
-    SystemMediaTransportControlsInterop,
+    ISystemMediaTransportControlsInterop, MediaPlaybackStatus, MediaPlaybackType,
+    SystemMediaTransportControls, SystemMediaTransportControlsButton,
+    SystemMediaTransportControlsButtonPressedEventArgs,
 };
 use windows::Storage::Streams::RandomAccessStreamReference;
 
@@ -26,8 +26,8 @@ pub fn init(app: &tauri::AppHandle) {
     };
 
     unsafe {
-        let interop: SystemMediaTransportControlsInterop =
-            match factory::<SystemMediaTransportControls, SystemMediaTransportControlsInterop>() {
+        let interop: ISystemMediaTransportControlsInterop =
+            match factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>() {
                 Ok(i) => i,
                 Err(_) => return,
             };
@@ -45,7 +45,7 @@ pub fn init(app: &tauri::AppHandle) {
         // Boutons de l'overlay média → mêmes actions que le tray / clavier
         let app_handle = app.clone();
         let handler =
-            TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportButtonPressedEventArgs>::new(
+            TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportControlsButtonPressedEventArgs>::new(
                 move |_sender, args| {
                     if let Some(args) = args {
                         if let Ok(btn) = args.Button() {
@@ -74,9 +74,9 @@ pub fn update_track(title: &str, artist: &str, album: &str, cover_url: &str, pla
     let Some(smtc) = SMTC.get() else { return };
     unsafe {
         let _ = smtc.SetPlaybackStatus(if playing {
-            PlaybackStatus::Playing
+            MediaPlaybackStatus::Playing
         } else {
-            PlaybackStatus::Paused
+            MediaPlaybackStatus::Paused
         });
 
         let Ok(du) = smtc.DisplayUpdater() else { return };
