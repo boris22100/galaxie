@@ -25,6 +25,14 @@ class SessionStore(context: Context) {
         get() = prefs.getString("stream_quality", "original") ?: "original"
         set(value) = prefs.edit().putString("stream_quality", value).apply()
 
+    var globeAutoRotate: Boolean
+        get() = prefs.getBoolean("globe_auto_rotate", true)
+        set(value) = prefs.edit().putBoolean("globe_auto_rotate", value).apply()
+
+    var globeRotSpeed: Float
+        get() = prefs.getFloat("globe_rot_speed", 1f)
+        set(value) = prefs.edit().putFloat("globe_rot_speed", value).apply()
+
     fun isLoggedIn(): Boolean = serverUrl.isNotBlank() && cookieHeader.isNotBlank()
 
     fun clear() {

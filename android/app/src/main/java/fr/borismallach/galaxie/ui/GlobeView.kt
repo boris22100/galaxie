@@ -1,11 +1,19 @@
 package fr.borismallach.galaxie.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -53,6 +61,10 @@ fun GlobeView(
     var rotX by remember { mutableFloatStateOf(0.18f) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
+    var dragging by remember { mutableStateOf(false) }
+    var flingV by remember { mutableFloatStateOf(0f) }
+    var autoRotate by remember { mutableStateOf(api.store.globeAutoRotate) }
+    var speed by remember { mutableFloatStateOf(api.store.globeRotSpeed) }
     val cardSize = 74f
     val projectedRef = remember {
         object {
@@ -61,11 +73,21 @@ fun GlobeView(
     }
     val currentOnAlbumClick by rememberUpdatedState(onAlbumClick)
 
-    // Rotation douce automatique après 1.5s sans interaction
+    // Boucle d'animation : inertie après le geste, puis rotation automatique
+    // réglable (pause possible, vitesse persistée dans SessionStore).
     LaunchedEffect(Unit) {
         while (true) {
-            if (System.currentTimeMillis() - lastInteractionMs > 1500L) {
-                rotY += 0.004f
+            if (!dragging) {
+                when {
+                    abs(flingV) > 0.0004f -> {
+                        rotY += flingV
+                        flingV *= 0.94f
+                    }
+                    autoRotate && speed > 0f &&
+                        System.currentTimeMillis() - lastInteractionMs > 1500L ->
+                        rotY += 0.004f * speed
+                    else -> flingV = 0f
+                }
             }
             delay(16L)
         }
@@ -86,29 +108,63 @@ fun GlobeView(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            // Geste unifié : tap = ouverture d'album, 1 doigt = rotation (le
+            // contenu suit le doigt, avec inertie au relâchement), 2 doigts =
+            // pinch-zoom. Un seul pointerInput évite tout conflit de
+            // consommation d'événements entre détecteurs.
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val tapX = offset.x / density
-                    val tapY = offset.y / density
-                    val hit = projectedRef.value.asReversed().firstOrNull { item ->
-                        val cx = item.xDp + cardSize / 2f
-                        val cy = item.yDp + cardSize / 2f
-                        val r = (cardSize * item.scale) / 2f
-                        val dx = tapX - cx
-                        val dy = tapY - cy
-                        dx * dx + dy * dy <= r * r
-                    }
-                    if (hit != null) {
-                        currentOnAlbumClick(hit.album)
-                    }
-                }
-            }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, gestureZoom, _ ->
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    dragging = true
+                    flingV = 0f
                     lastInteractionMs = System.currentTimeMillis()
-                    rotY -= pan.x * 0.006f
-                    rotX = (rotX + pan.y * 0.006f).coerceIn(-1.25f, 1.25f)
-                    zoom = (zoom * gestureZoom).coerceIn(0.6f, 2.2f)
+                    var prevX = down.position.x
+                    var prevY = down.position.y
+                    var prevT = down.uptimeMillis
+                    var velocity = 0f
+                    var maxPointers = 1
+                    var totalMove = 0f
+                    var lastX = down.position.x
+                    var lastY = down.position.y
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        maxPointers = maxOf(maxPointers, pressed.size)
+                        zoom = (zoom * event.calculateZoom()).coerceIn(0.6f, 2.2f)
+                        val main = pressed.first()
+                        val dx = main.position.x - prevX
+                        val dy = main.position.y - prevY
+                        val dt = (main.uptimeMillis - prevT).coerceAtLeast(1f)
+                        rotY -= dx * 0.005f
+                        rotX = (rotX + dy * 0.005f).coerceIn(-1.25f, 1.25f)
+                        // vitesse de rotation (rad/frame) lissée sur le dernier mouvement
+                        velocity = velocity * 0.6f + (-dx / dt) * 16f * 0.005f * 0.4f
+                        totalMove += abs(dx) + abs(dy)
+                        prevX = main.position.x
+                        prevY = main.position.y
+                        prevT = main.uptimeMillis
+                        lastX = main.position.x
+                        lastY = main.position.y
+                        lastInteractionMs = System.currentTimeMillis()
+                        event.changes.forEach { if (it.pressed) it.consume() }
+                    }
+                    dragging = false
+                    flingV = velocity.coerceIn(-0.06f, 0.06f)
+                    // Tap (1 doigt, quasi immobile) : ouverture de l'album visé
+                    if (maxPointers == 1 && totalMove < viewConfiguration.touchSlop) {
+                        val tapX = lastX / density
+                        val tapY = lastY / density
+                        val hit = projectedRef.value.asReversed().firstOrNull { item ->
+                            val cx = item.xDp + cardSize / 2f
+                            val cy = item.yDp + cardSize / 2f
+                            val r = (cardSize * item.scale) / 2f
+                            val tdx = tapX - cx
+                            val tdy = tapY - cy
+                            tdx * tdx + tdy * tdy <= r * r
+                        }
+                        if (hit != null) currentOnAlbumClick(hit.album)
+                    }
                 }
             }
     ) {
@@ -169,8 +225,53 @@ fun GlobeView(
             }
         }
 
+        // Contrôles de rotation : pause/reprise + vitesse (persistés)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.pillDark.copy(alpha = 0.85f))
+                .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = {
+                    autoRotate = !autoRotate
+                    api.store.globeAutoRotate = autoRotate
+                    if (autoRotate) lastInteractionMs = 0L
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = if (autoRotate) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (autoRotate) "Arrêter la rotation" else "Relancer la rotation",
+                    tint = palette.fg,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = "%.1fx".format(speed),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.fg
+            )
+            Slider(
+                value = speed,
+                onValueChange = { speed = it },
+                onValueChangeFinished = { api.store.globeRotSpeed = speed },
+                valueRange = 0.25f..3f,
+                modifier = Modifier
+                    .width(110.dp)
+                    .height(26.dp)
+            )
+        }
+
         Text(
-            text = "FAIS TOURNER LE GLOBE · ${albums.size} ALBUMS",
+            text = if (autoRotate && speed > 0f) {
+                "FAIS TOURNER LE GLOBE · ${albums.size} ALBUMS"
+            } else {
+                "ROTATION EN PAUSE · ${albums.size} ALBUMS"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = palette.muted,
             maxLines = 1,
