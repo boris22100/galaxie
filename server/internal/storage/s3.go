@@ -23,6 +23,10 @@ type S3Backend struct {
 	client *minio.Client
 	bucket string
 	prefix string
+	// Expiries des URL présignées (configurables via GALAXIE_S3_PRESIGN_SCAN /
+	// GALAXIE_S3_PRESIGN_TRANSCODE). Valeurs par défaut : 10 min / 15 min.
+	presignScanExpiry      time.Duration
+	presignTranscodeExpiry time.Duration
 }
 
 var defaultS3 *S3Backend
@@ -64,12 +68,73 @@ func InitFromEnv() error {
 	}
 
 	defaultS3 = &S3Backend{
-		client: client,
-		bucket: bucket,
-		prefix: prefix,
+		client:                 client,
+		bucket:                 bucket,
+		prefix:                 prefix,
+		presignScanExpiry:      presignExpiryFromEnv("GALAXIE_S3_PRESIGN_SCAN", 10*time.Minute),
+		presignTranscodeExpiry: presignExpiryFromEnv("GALAXIE_S3_PRESIGN_TRANSCODE", 15*time.Minute),
 	}
 	log.Printf("☁️ Stockage S3 actif (endpoint=%s, bucket=%s, prefix=%q, ssl=%v)", endpoint, bucket, prefix, useSSL)
+
+	// Diagnostic au démarrage : on vérifie que le bucket est accessible.
+	// Non bloquant (un souci réseau passager ne doit pas empêcher le boot),
+	// mais le message doit être clair plutôt qu'une erreur brute au premier scan.
+	go defaultS3.checkBucket()
 	return nil
+}
+
+// checkBucket vérifie l'existence et l'accessibilité du bucket et logue un
+// diagnostic clair en cas de problème.
+func (s *S3Backend) checkBucket() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	exists, err := s.client.BucketExists(ctx, s.bucket)
+	if err != nil {
+		log.Printf("⚠️ S3 : bucket %q inaccessible (%v) — le scan et la lecture échoueront tant que le stockage n'est pas joignable", s.bucket, err)
+		return
+	}
+	if !exists {
+		log.Printf("⚠️ S3 : le bucket %q n'existe pas (ou les identifiants n'y donnent pas accès) — créez-le côté fournisseur (ex. add-on Cellar) avant le premier scan", s.bucket)
+		return
+	}
+	log.Printf("☁️ S3 : bucket %q accessible", s.bucket)
+}
+
+// presignExpiryFromEnv lit une durée dans une variable d'environnement et
+// retombe sur la valeur par défaut si absente, vide ou invalide.
+func presignExpiryFromEnv(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("⚠️ %s=%q invalide (durée Go attendue, ex. 10m) — valeur par défaut conservée (%s)", key, v, fallback)
+		return fallback
+	}
+	if d > 7*24*time.Hour {
+		log.Printf("⚠️ %s=%s > 7 jours — plafonné à 7 jours", key, d)
+		d = 7 * 24 * time.Hour
+	}
+	return d
+}
+
+// PresignScanExpiry retourne la durée des URL présignées utilisées par le
+// scanner pour lire les métadonnées.
+func PresignScanExpiry() time.Duration {
+	if defaultS3 == nil {
+		return 10 * time.Minute
+	}
+	return defaultS3.presignScanExpiry
+}
+
+// PresignTranscodeExpiry retourne la durée des URL présignées passées à
+// ffmpeg pour le transcodage.
+func PresignTranscodeExpiry() time.Duration {
+	if defaultS3 == nil {
+		return 15 * time.Minute
+	}
+	return defaultS3.presignTranscodeExpiry
 }
 
 func IsS3Enabled() bool {
@@ -102,9 +167,18 @@ func ListObjects(ctx context.Context) ([]ObjectInfo, error) {
 	if defaultS3 == nil {
 		return nil, fmt.Errorf("stockage S3 non initialisé")
 	}
+	return ListPrefix(ctx, defaultS3.prefix)
+}
+
+// ListPrefix liste récursivement les objets sous un préfixe donné (relatif
+// au bucket, indépendant du préfixe bibliothèque).
+func ListPrefix(ctx context.Context, prefix string) ([]ObjectInfo, error) {
+	if defaultS3 == nil {
+		return nil, fmt.Errorf("stockage S3 non initialisé")
+	}
 	var out []ObjectInfo
 	opts := minio.ListObjectsOptions{
-		Prefix:    defaultS3.prefix,
+		Prefix:    prefix,
 		Recursive: true,
 	}
 	for obj := range defaultS3.client.ListObjects(ctx, defaultS3.bucket, opts) {
@@ -148,4 +222,36 @@ func OpenObject(ctx context.Context, key string) (*minio.Object, minio.ObjectInf
 		return nil, minio.ObjectInfo{}, err
 	}
 	return obj, info, nil
+}
+
+// PutObject téléverse un fichier local vers le bucket à la clé donnée.
+func PutObject(ctx context.Context, key, localPath string) error {
+	if defaultS3 == nil {
+		return fmt.Errorf("stockage S3 non initialisé")
+	}
+	_, err := defaultS3.client.FPutObject(ctx, defaultS3.bucket, key, localPath, minio.PutObjectOptions{
+		ContentType: "application/vnd.sqlite3",
+	})
+	return err
+}
+
+// RemoveObject supprime un objet du bucket.
+func RemoveObject(ctx context.Context, key string) error {
+	if defaultS3 == nil {
+		return fmt.Errorf("stockage S3 non initialisé")
+	}
+	return defaultS3.client.RemoveObject(ctx, defaultS3.bucket, key, minio.RemoveObjectOptions{})
+}
+
+// BackupPrefix retourne le préfixe sous lequel les sauvegardes automatiques
+// de la base sont stockées ("<prefix>/backups/").
+func BackupPrefix() string {
+	if defaultS3 == nil {
+		return "backups/"
+	}
+	prefix := strings.TrimPrefix(defaultS3.prefix, "/")
+	if prefix != "" && !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return prefix + "backups/"
 }

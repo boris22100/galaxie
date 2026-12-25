@@ -1002,7 +1002,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ffmpegInput := filePath
 	if storage.IsS3Path(filePath) {
-		presigned, err := storage.PresignGet(r.Context(), storage.KeyFromPath(filePath), 15*time.Minute)
+		presigned, err := storage.PresignGet(r.Context(), storage.KeyFromPath(filePath), storage.PresignTranscodeExpiry())
 		if err != nil {
 			http.Error(w, "S3 presign error", http.StatusBadGateway)
 			return

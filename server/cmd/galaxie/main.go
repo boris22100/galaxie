@@ -10,6 +10,7 @@ import (
 
 	"github.com/boris22100/galaxie/internal/api"
 	"github.com/boris22100/galaxie/internal/auth"
+	"github.com/boris22100/galaxie/internal/backup"
 	"github.com/boris22100/galaxie/internal/db"
 	"github.com/boris22100/galaxie/internal/scanner"
 	"github.com/boris22100/galaxie/internal/storage"
@@ -91,6 +92,9 @@ func main() {
 		log.Fatalf("Erreur SQLite: %v", err)
 	}
 	defer conn.Close()
+
+	// Sauvegarde automatique SQLite → S3 (uniquement si S3 est actif).
+	backup.StartS3Backups(conn)
 
 	go func() {
 		if n, err := scanner.ScanDir(conn, musicDir, dataDir, false); err == nil {

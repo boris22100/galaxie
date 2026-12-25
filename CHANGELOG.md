@@ -4,6 +4,13 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.5.2] - 2026-12-25
+
+### Serveur
+- **Sauvegarde automatique SQLite → S3** : quand un stockage S3 est configuré, Galaxie téléverse désormais un snapshot régulier de la base dans `backups/` du bucket (par défaut toutes les 24 h + une copie au démarrage), avec rétention (`GALAXIE_BACKUP_RETENTION`, défaut 7). Variables : `GALAXIE_BACKUP_S3`, `GALAXIE_BACKUP_INTERVAL`, `GALAXIE_BACKUP_RETENTION`. La sauvegarde manuelle `GET /api/v1/admin/backup` téléverse aussi une copie vers S3 (best effort) en plus du téléchargement local.
+- **Diagnostic S3 au démarrage** : vérification de l'accessibilité du bucket à l'init avec un message clair (bucket inexistant, identifiants refusés) au lieu d'une erreur brute au premier scan. Non bloquant (un souci réseau passager n'empêche pas le boot).
+- **URL présignées configurables** : `GALAXIE_S3_PRESIGN_SCAN` (défaut `10m`) et `GALAXIE_S3_PRESIGN_TRANSCODE` (défaut `15m`), durées Go plafonnées à 7 jours.
+
 ## [1.5.1] - 2026-12-26
 
 ### Android

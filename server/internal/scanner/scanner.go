@@ -210,7 +210,7 @@ func ScanDir(conn *sql.DB, rootDir, dataDir string, forceFull bool) (int, error)
 						continue
 					}
 				}
-				if presigned, err := storage.PresignGet(context.Background(), obj.Key, 10*time.Minute); err == nil {
+				if presigned, err := storage.PresignGet(context.Background(), obj.Key, storage.PresignScanExpiry()); err == nil {
 					probeTarget = presigned
 				}
 				_ = processEntry(path, probeTarget, name, ext, obj.Size, obj.LastModified.Unix())
