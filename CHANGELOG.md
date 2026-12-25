@@ -4,6 +4,16 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.4.1] - 2026-12-26
+
+### Android
+- **R8/ProGuard activé** (minification + shrink des ressources en release) avec règles de garde-fous (coroutines, OkHttp, Guava, Media3) — APK/AAB plus légers.
+- **Globe 3D repensé** : geste unifié — tap = ouverture d'un album, glisser = le globe suit le doigt avec inertie au relâchement, deux doigts = zoom.
+- **Rotation contrôlable** : bouton pause/reprise et curseur de vitesse (0,25x → 3x) sur le globe, réglages persistés entre les sessions.
+- **Corrigé : écran « Années » vide** — la réponse du serveur (`{"years": [...], "decades": [...]}`) était parsée comme un tableau JSON brut ; la liste des années s'affiche désormais correctement.
+
+---
+
 ## [1.4.0] - 2026-12-25
 
 ### Sécurité (Android)

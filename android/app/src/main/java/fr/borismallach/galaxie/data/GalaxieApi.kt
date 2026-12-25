@@ -187,12 +187,14 @@ class GalaxieApi(context: Context) {
     }
 
     fun getYears(): List<YearDto> {
-        val arr = JSONArray(getRaw("/api/v1/years"))
+        // L'API renvoie { "years": [...], "decades": [...] } — on parse l'objet, pas un tableau direct.
+        val obj = JSONObject(getRaw("/api/v1/years"))
+        val arr = obj.optJSONArray("years") ?: JSONArray()
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
             YearDto(
                 year = o.optInt("year", 0),
-                count = o.optInt("count", o.optInt("album_count", 0))
+                count = o.optInt("album_count", o.optInt("count", 0))
             )
         }
     }
