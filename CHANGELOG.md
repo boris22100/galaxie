@@ -4,6 +4,42 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.4.0] - 2026-12-25
+
+### Sécurité (Android)
+- **Sauvegardes désactivées** (`android:allowBackup="false"`) : le cookie de session n'est plus extractible via sauvegarde cloud, `adb backup` ou transfert d'appareil à appareil (Android 12+).
+- **Avertissement HTTP en clair** : l'écran de connexion affiche un avertissement dès que l'URL du serveur commence par `http://` (cookie de session transitant en clair). Le trafic HTTPS reste inchangé.
+
+### CI
+- **Épinglage par SHA** des deux dernières actions restées sur tag flottant dans le workflow Android (`gradle/actions/setup-gradle@v4`, `actions/upload-artifact@v4`) — désormais 100 % des actions sont épinglées par SHA.
+- Suppression du déclencheur résiduel sur la branche `feat/android-native-1.2.0` (workflow Android limité aux tags et déclenchement manuel).
+
+## [1.3.11] - 2026-12-23
+
+### Ajouté
+- **Carte de partage façon Tidal** (Android/Web) : Story générée depuis la pochette d'album, partageable directement.
+
+### Corrigé
+- Défilement inversé du globe 3D Android (geste de rotation).
+
+## [1.3.10] - 2026-12-19
+
+### Ajouté
+- **Moteur de lecture WASAPI Exclusive (Windows)** : lecture en exclusivité matérielle avec sonde de support, listage des points de terminaison audio et réglages dédiés dans l'interface Windows (lecture/pause/arrêt contrôlés depuis le client).
+
+## [1.3.9] - 2026-12-19
+
+### Ajouté
+- **Sonde WASAPI Exclusive + listage des endpoints audio** côté desktop Windows (détection du support par périphérique).
+
+### Corrigé
+- Imports/features WASAPI pour la compilation Windows 0.58 et le build Linux.
+
+## [1.3.8] - 2026-12-19
+
+### Corrigé
+- **MediaController reconnecté en arrière-plan** : les clics sur les pistes ne deviennent plus inopérants après un passage en arrière-plan de l'application Android.
+
 ## [1.3.7] - 2026-12-19
 
 ### Ajouté

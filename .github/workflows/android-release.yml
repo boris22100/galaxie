@@ -3,7 +3,6 @@ name: Build Android (Native Kotlin + Media3)
 on:
   push:
     tags: [ "v*" ]
-    branches: [ "feat/android-native-1.2.0" ]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +26,7 @@ jobs:
           java-version: "17"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: "8.11.1"
 
@@ -61,7 +60,7 @@ jobs:
           ls -lh Galaxie_*_native.*
 
       - name: Upload Build Artifacts (test)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: galaxie-android-native
           path: |
