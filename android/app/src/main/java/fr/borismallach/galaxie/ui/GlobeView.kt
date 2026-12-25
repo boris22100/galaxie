@@ -135,7 +135,7 @@ fun GlobeView(
                         val main = pressed.first()
                         val dx = main.position.x - prevX
                         val dy = main.position.y - prevY
-                        val dt = (main.uptimeMillis - prevT).coerceAtLeast(1f)
+                        val dt = (main.uptimeMillis - prevT).coerceAtLeast(1L)
                         rotY -= dx * 0.005f
                         rotX = (rotX + dy * 0.005f).coerceIn(-1.25f, 1.25f)
                         // vitesse de rotation (rad/frame) lissée sur le dernier mouvement
