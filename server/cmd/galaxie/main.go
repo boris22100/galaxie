@@ -66,6 +66,8 @@ func limitBody(next http.Handler) http.Handler {
 				max = 4 << 20 // import M3U : jusqu'à 20000 entrées
 			case strings.Contains(p, "/cover"):
 				max = 20 << 20 // upload de pochette
+			case strings.HasSuffix(p, "/admin/upload"):
+				max = 512<<20 + 1<<20 // upload bibliothèque : 512 Mo + overhead multipart
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, max)
 		}
@@ -140,8 +142,11 @@ func main() {
 		Addr:              ":" + port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second, // G9 : corps de requête plafonné dans le temps aussi
-		IdleTimeout:       120 * time.Second,
+		// 5 min pour laisser passer un gros upload (512 Mo max, plafonné par
+		// MaxBytesReader) sur une lien lent ; les en-têtes restent plafonnés
+		// à 10 s (ReadHeaderTimeout) contre le slowloris.
+		ReadTimeout: 5 * time.Minute,
+		IdleTimeout: 120 * time.Second,
 	}
 	log.Fatal(httpSrv.ListenAndServe())
 }

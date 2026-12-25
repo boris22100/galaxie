@@ -4,6 +4,15 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.6.0] - 2026-12-25
+
+### Serveur
+- **Upload de fichiers audio depuis l'interface** : nouvelle route admin `POST /api/v1/admin/upload` (multipart, un fichier par requête, 512 Mo max, extension audio obligatoire). En S3, le fichier part vers le bucket (préfixe bibliothèque) ; en local, il est écrit sous `GALAXIE_MUSIC_DIR`. Chemin de destination sanitisé (traversée impossible, extension contrôlée, dossier parent résolu contre les symlinks).
+- **ReadTimeout porté à 5 min** pour laisser passer un gros upload sur lien lent (les en-têtes restent plafonnés à 10 s contre le slowloris ; le corps reste plafonné à 512 Mo).
+
+### Web
+- **Section « Ajouter des fichiers à la bibliothèque »** dans Paramètres › Maintenance (admin) : sélection multiple de fichiers, dossier de destination optionnel, téléversement séquentiel avec progression, puis lancement automatique du scan.
+
 ## [1.5.2] - 2026-12-25
 
 ### Serveur
