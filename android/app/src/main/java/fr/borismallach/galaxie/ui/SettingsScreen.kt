@@ -65,7 +65,56 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Qualité audio (Streaming)
+        // 2. Globe 3D
+        SettingsSectionTitle("GLOBE 3D", palette)
+        var globeStyle by remember { mutableStateOf(api.store.globeStyle) }
+        var globeGyro by remember { mutableStateOf(api.store.globeGyro) }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "classique" to "Classique",
+                "spirale" to "Spirale",
+                "spatial" to "Spatial",
+                "organique" to "Organique"
+            ).forEach { (id, label) ->
+                SettingsPill(
+                    label = label,
+                    active = globeStyle == id,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        globeStyle = id
+                        api.store.globeStyle = id
+                    }
+                )
+            }
+        }
+        Surface(
+            color = palette.surface,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Text(
+                    "Parallaxe gyroscopique",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.fg,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = globeGyro,
+                    onCheckedChange = {
+                        globeGyro = it
+                        api.store.globeGyro = it
+                    }
+                )
+            }
+        }
+
+        // 3. Qualité audio (Streaming)
         SettingsSectionTitle("QUALITÉ AUDIO (STREAMING)", palette)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("original" to "Original", "high" to "Haute", "medium" to "Normale").forEach { (id, label) ->
@@ -160,7 +209,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(api.store.serverUrl, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
                 Text("Utilisateur : ${api.store.username}", style = MaterialTheme.typography.bodySmall, color = palette.muted)
-                Text("Application : Galaxie Android v1.3.11 (Media3 + Android Auto)", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                Text("Application : Galaxie Android v1.4.4 (Media3 + Android Auto)", style = MaterialTheme.typography.bodySmall, color = palette.muted)
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = onLogout, border = BorderStroke(1.dp, palette.border)) {
                     Text("DÉCONNEXION", style = MaterialTheme.typography.labelMedium, color = palette.fg)
