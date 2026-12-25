@@ -35,10 +35,12 @@ pub fn init(app: &tauri::AppHandle) {
                 Ok(i) => i,
                 Err(_) => return,
             };
-        let smtc = match interop.GetForWindow(HWND(hwnd_raw)) {
-            Ok(c) => c,
-            Err(_) => return,
-        };
+        // windows 0.62 : GetForWindow<T> est générique sur le type de retour
+        let smtc: SystemMediaTransportControls =
+            match interop.GetForWindow(HWND(hwnd_raw)) {
+                Ok(c) => c,
+                Err(_) => return,
+            };
 
         let _ = smtc.SetIsEnabled(true);
         let _ = smtc.SetIsPlayEnabled(true);
@@ -51,7 +53,8 @@ pub fn init(app: &tauri::AppHandle) {
         let handler =
             TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportControlsButtonPressedEventArgs>::new(
                 move |_sender, args| {
-                    if let Some(args) = args {
+                    // windows 0.62 : les paramètres de handler sont des Ref<'_, T>
+                    if let Some(args) = args.as_ref() {
                         if let Ok(btn) = args.Button() {
                             let action = match btn {
                                 SystemMediaTransportControlsButton::Play => Some("play-pause"),
