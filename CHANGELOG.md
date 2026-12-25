@@ -4,6 +4,19 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.4.4] - 2026-12-26
+
+### Android
+- **Globe 3D — 4 styles au choix dans Paramètres** (section « GLOBE 3D ») :
+  - **Classique** : sphère d'origine, rotation constante, sans décor ;
+  - **Spirale galactique** : albums répartis en 3 bras spiraux avec bulbe central, disque incliné et **rotation différentielle** (le centre tourne plus vite que les bords, comme une vraie galaxie) ;
+  - **Spatial** (défaut) : sphère + nébuleuse + étoiles scintillantes en parallaxe (1.4.3) ;
+  - **Organique** : rotation « respirante » (vitesse sinusoïdale), micro-flottement apesanteur de chaque pochette et halo lumineux sur les pochettes au premier plan.
+- **Parallaxe gyroscopique** (interrupteur, désactivé par défaut) : le globe réagit subtilement à l'inclinaison du téléphone (accéléromètre, filtrage passe-bas, aucun impact batterie notable — capteur échantillonné en mode jeu et désenregistré hors écran).
+- Corrigé : version affichée dans Paramètres (restée à v1.3.11).
+
+---
+
 ## [1.4.3] - 2026-12-26
 
 ### Android
