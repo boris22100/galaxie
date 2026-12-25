@@ -74,10 +74,18 @@ export function syncAndroidMedia(track?: Track, playing?: boolean) {
     lastSyncedCoverUrl = `${window.location.origin}/api/v1/albums/${track.album_id}/cover`;
   }
 
-  // Titre fenêtre Desktop
+  // Titre fenêtre Desktop + SMTC Windows (overlay média système)
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (typeof invoke === 'function' && title && title !== 'Galaxie') {
     invoke('set_window_title', { title: `${title} — ${artist} · Galaxie` }).catch(() => {});
+    const artistName = track?.artist || artist.split(' — ')[0] || '';
+    invoke('smtc_update_track', {
+      title,
+      artist: artistName,
+      album: track?.album || '',
+      coverUrl: lastSyncedCoverUrl,
+      playing: !!lastSyncedPlaying
+    }).catch(() => {});
   }
 
   // Pont Android MediaSession
@@ -128,3 +136,55 @@ window.addEventListener('galaxie-android-media', (ev: Event) => {
   else if (act === 'next') clickMediaButton(['btn-player-next', 'btn-next']);
   else if (act === 'prev') clickMediaButton(['btn-player-prev', 'btn-prev']);
 });
+
+// --- v1.5.0 : Desktop — raccourcis clavier in-app, deep link, close→tray ---
+(() => {
+  const isDesktop = '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+  if (!isDesktop) return;
+  const invoke = (window as any).__TAURI__?.core?.invoke;
+
+  // 1. Raccourcis clavier : Espace = lecture/pause, Ctrl+K = recherche,
+  //    Ctrl+→ / Ctrl+← = piste suivante / précédente.
+  document.addEventListener('keydown', (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    const inField = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+    if (e.code === 'Space' && !inField) {
+      e.preventDefault();
+      clickMediaButton(['btn-player-play', 'btn-play']);
+    } else if (e.ctrlKey && (e.code === 'KeyK' || e.code === 'KeyF') && !inField) {
+      e.preventDefault();
+      (document.getElementById('search-input') as HTMLInputElement | null)?.focus();
+    } else if (e.ctrlKey && e.code === 'ArrowRight') {
+      e.preventDefault();
+      clickMediaButton(['btn-player-next', 'btn-next']);
+    } else if (e.ctrlKey && e.code === 'ArrowLeft') {
+      e.preventDefault();
+      clickMediaButton(['btn-player-prev', 'btn-prev']);
+    }
+  });
+
+  // 2. Fermer = réduire au tray (préférence persistée côté web) + miroir autostart
+  if (typeof invoke === 'function') {
+    invoke('set_close_to_tray', { enabled: localStorage.getItem('galaxie-close-tray') !== '0' }).catch(() => {});
+    invoke('autostart_is_enabled').then((on: boolean) => {
+      localStorage.setItem('galaxie-autostart', on ? '1' : '0');
+    }).catch(() => {});
+  }
+
+  // 3. Deep link galaxie://server?url=... → pré-remplir l'URL du serveur
+  const tauri = (window as any).__TAURI__;
+  if (tauri?.event?.listen) {
+    tauri.event.listen('galaxie://open-url', (ev: { payload?: string }) => {
+      try {
+        const raw = ev.payload || '';
+        const idx = raw.indexOf('url=');
+        if (idx === -1) return;
+        const server = decodeURIComponent(raw.slice(idx + 4)).replace(/\/+$/, '');
+        if (!/^https?:\/\//.test(server)) return;
+        localStorage.setItem('galaxie-server-url', server);
+        localStorage.removeItem('galaxie-auth-token');
+        location.reload();
+      } catch {}
+    });
+  }
+})();

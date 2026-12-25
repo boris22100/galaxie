@@ -756,6 +756,7 @@ function openSettingsView() {
   openPanel('Paramètres');
   const curTheme = localStorage.getItem('galaxie-theme') || document.documentElement.getAttribute('data-theme') || 'bowiz';
   const curQ = localStorage.getItem('galaxie-quality') || 'original';
+  const autostartActive = localStorage.getItem('galaxie-autostart') === '1';
   panelBody.innerHTML = `
     <div class="list-title">THÈME VISUEL</div>
     <div class="settings-section-title">THÈME VISUEL</div>
@@ -828,6 +829,19 @@ function openSettingsView() {
       ${getSyncQueue().length ? `<button id="btn-flush-sync" class="pill pill-dark">↻ SYNCHRONISER (${getSyncQueue().length})</button>` : ''}
     </div>
     <div id="offline-storage-info" class="list-sub"></div>
+
+    ${isNativeApp() ? `
+    <div class="list-title">BUREAU (DESKTOP)</div>
+    <div class="settings-section-title">BUREAU (DESKTOP)</div>
+<div class="theme-row">
+      <button class="pill ${(localStorage.getItem('galaxie-close-tray') !== '0') ? 'pill-dark' : 'pill-light'}" data-set-closetray="1">Fermer → Tray</button>
+      <button class="pill ${localStorage.getItem('galaxie-close-tray') === '0' ? 'pill-dark' : 'pill-light'}" data-set-closetray="0">Fermer = Quitter</button>
+      <button class="pill ${autostartActive ? 'pill-dark' : 'pill-light'}" data-set-autostart="toggle">Démarrage auto : ${autostartActive ? 'ON' : 'OFF'}</button>
+    </div>
+    <div class="theme-row">
+      <button id="btn-check-update" class="pill pill-light">⟳ VÉRIFIER LES MISES À JOUR</button>
+    </div>
+    <div id="desktop-update-info" class="list-sub"></div>` : ''}
 
     <div class="list-title">BIBLIOTHÈQUE</div>
     <div class="settings-section-title">BIBLIOTHÈQUE</div>
@@ -921,6 +935,38 @@ function openSettingsView() {
     btn.addEventListener('click', () => {
       localStorage.setItem(OFFLINE_QUALITY_KEY, (btn as HTMLElement).dataset.setOffQ || 'original');
       openSettingsView();
+    });
+  });
+
+  // --- Bureau (desktop Tauri) ---
+  panelBody.querySelectorAll('[data-set-closetray]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const on = (btn as HTMLElement).dataset.setClosetray === '1';
+      localStorage.setItem('galaxie-close-tray', on ? '1' : '0');
+      const invoke = (window as any).__TAURI__?.core?.invoke;
+      invoke?.('set_close_to_tray', { enabled: on }).catch(() => {});
+      openSettingsView();
+    });
+  });
+  panelBody.querySelectorAll('[data-set-autostart]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const invoke = (window as any).__TAURI__?.core?.invoke;
+      if (typeof invoke !== 'function') return;
+      const next = localStorage.getItem('galaxie-autostart') === '1' ? false : true;
+      invoke('autostart_set', { enabled: next }).then(() => {
+        localStorage.setItem('galaxie-autostart', next ? '1' : '0');
+      }).catch(() => {}).finally(() => openSettingsView());
+    });
+  });
+  document.getElementById('btn-check-update')?.addEventListener('click', () => {
+    const info = document.getElementById('desktop-update-info');
+    if (!info) return;
+    info.textContent = 'Vérification...';
+    const invoke = (window as any).__TAURI__?.core?.invoke;
+    invoke?.('check_desktop_update').then((tag: string | null) => {
+      info.textContent = tag ? `Nouvelle version disponible : v${tag} (téléchargeable sur GitHub)` : 'Galaxie est à jour ✅';
+    }).catch((e: any) => {
+      info.textContent = `Vérification impossible : ${e?.message || e}`;
     });
   });
 

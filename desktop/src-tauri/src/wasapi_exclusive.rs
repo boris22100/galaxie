@@ -46,12 +46,24 @@ mod imp {
     struct PlaybackControl {
         stop: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
+        /// Positionné par le thread audio en cas d'erreur matérielle
+        /// (périphérique débranché, veille, changement de config audio).
+        dead: Arc<AtomicBool>,
     }
 
     static ACTIVE_PLAYBACK: OnceLock<Mutex<Option<PlaybackControl>>> = OnceLock::new();
 
     fn active_slot() -> &'static Mutex<Option<PlaybackControl>> {
         ACTIVE_PLAYBACK.get_or_init(|| Mutex::new(None))
+    }
+
+    /// Dernière lecture réussie (url, cookie, device) pour pouvoir relancer
+    /// automatiquement après une perte de périphérique / une veille.
+    static LAST_PLAYBACK: OnceLock<Mutex<Option<(String, Option<String>, Option<String>)>>> =
+        OnceLock::new();
+
+    fn last_playback() -> &'static Mutex<Option<(String, Option<String>, Option<String>)>> {
+        LAST_PLAYBACK.get_or_init(|| Mutex::new(None))
     }
 
     struct ComGuard {
@@ -213,10 +225,35 @@ mod imp {
     }
 
     pub fn set_paused(paused: bool) {
+        let mut need_retry = false;
         if let Ok(guard) = active_slot().lock() {
             if let Some(ctrl) = guard.as_ref() {
                 ctrl.paused.store(paused, Ordering::SeqCst);
+                // Reprise demandée mais le thread audio est mort (veille,
+                // périphérique débranché...) → relancer la dernière lecture.
+                if !paused && ctrl.dead.load(Ordering::SeqCst) {
+                    need_retry = true;
+                }
             }
+        }
+        if need_retry {
+            if let Ok(guard) = last_playback().lock() {
+                if let Some((url, cookie, device)) = guard.clone() {
+                    let _ = play_url(url, cookie, device);
+                }
+            }
+        }
+    }
+
+    /// Relance manuelle de la dernière lecture WASAPI Exclusif.
+    pub fn retry_last() -> Result<String, String> {
+        let item = last_playback()
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        match item {
+            Some((url, cookie, device)) => play_url(url, cookie, device),
+            None => Err("Aucune lecture WASAPI précédente".to_string()),
         }
     }
 
@@ -276,6 +313,10 @@ mod imp {
     pub fn play_url(url: String, cookie: Option<String>, device_id: Option<String>) -> Result<String, String> {
         stop_playback();
 
+        if let Ok(mut last) = last_playback().lock() {
+            *last = Some((url.clone(), cookie.clone(), device_id.clone()));
+        }
+
         // 1. Télécharger le flux audio
         let http = reqwest::blocking::Client::new();
         let mut req = http.get(&url);
@@ -313,10 +354,12 @@ mod imp {
 
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
+        let dead = Arc::new(AtomicBool::new(false));
         if let Ok(mut guard) = active_slot().lock() {
             *guard = Some(PlaybackControl {
                 stop: stop.clone(),
                 paused: paused.clone(),
+                dead: dead.clone(),
             });
         }
 
@@ -326,6 +369,7 @@ mod imp {
         thread::spawn(move || {
             let _com = ComGuard::new();
             let Ok(mut decoder) = symphonia::default::get_codecs().make(&codec_params, &DecoderOptions::default()) else {
+                dead.store(true, Ordering::SeqCst);
                 return;
             };
 
@@ -333,12 +377,15 @@ mod imp {
                 let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 else {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 };
                 let Ok(device) = resolve_device(&enumerator, device_id.as_deref()) else {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 };
                 let Ok(client): Result<IAudioClient, _> = device.Activate(CLSCTX_ALL, None) else {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 };
 
@@ -352,15 +399,19 @@ mod imp {
                     .Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, buf_duration, 0, &fmt, None)
                     .is_err()
                 {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 }
                 let Ok(buffer_frames) = client.GetBufferSize() else {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 };
                 let Ok(render_client) = client.GetService::<IAudioRenderClient>() else {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 };
                 if client.Start().is_err() {
+                    dead.store(true, Ordering::SeqCst);
                     return;
                 }
 
@@ -404,6 +455,7 @@ mod imp {
                     }
 
                     let Ok(padding) = client.GetCurrentPadding() else {
+                        dead.store(true, Ordering::SeqCst);
                         break;
                     };
                     let avail = buffer_frames.saturating_sub(padding) as usize;
@@ -419,6 +471,7 @@ mod imp {
                     }
 
                     let Ok(ptr) = render_client.GetBuffer(to_write as u32) else {
+                        dead.store(true, Ordering::SeqCst);
                         break;
                     };
                     let sample_count = to_write * ch_usize;
@@ -502,5 +555,21 @@ pub fn wasapi_stop() {
     #[cfg(windows)]
     {
         imp::stop_playback();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ();
+    }
+}
+
+/// Relance la dernière lecture WASAPI Exclusif (après veille / débranchement).
+pub fn retry_last() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        imp::retry_last()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("WASAPI Exclusif disponible uniquement sous Windows".to_string())
     }
 }
