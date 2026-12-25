@@ -1,6 +1,6 @@
 [package]
 name = "galaxie-desktop"
-version = "1.4.2"
+version = "1.4.3"
 description = "Galaxie — Client musical 3D natif"
 authors = ["Boris Mallach"]
 edition = "2021"

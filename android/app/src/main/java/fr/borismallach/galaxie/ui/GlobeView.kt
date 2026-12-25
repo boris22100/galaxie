@@ -1,5 +1,6 @@
 package fr.borismallach.galaxie.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,6 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -33,6 +37,17 @@ private data class ProjectedAlbum(
     val z: Float,
     val scale: Float,
     val alpha: Float
+)
+
+private data class Star(
+    val x: Float,       // position normalisée [0,1[
+    val y: Float,
+    val radius: Float,  // en px
+    val phase: Float,   // déphasage du scintillement
+    val twSpeed: Float, // vitesse de scintillement
+    val parallax: Float,// sensibilité au déplacement du globe (profondeur)
+    val baseAlpha: Float,
+    val accent: Boolean // teinte accent (palette) sinon blanc
 )
 
 @Composable
@@ -56,7 +71,25 @@ fun GlobeView(
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var flingV by remember { mutableFloatStateOf(0f) }
+    var animT by remember { mutableFloatStateOf(0f) }
     val cardSize = 74f
+
+    // Champ d'étoiles déterministe : 3 couches de parallaxe, scintillement lent
+    val stars = remember {
+        val rnd = kotlin.random.Random(20261226)
+        List(110) {
+            Star(
+                x = rnd.nextFloat(),
+                y = rnd.nextFloat(),
+                radius = 1f + rnd.nextFloat() * 1.8f,
+                phase = rnd.nextFloat() * (2f * PI.toFloat()),
+                twSpeed = 0.4f + rnd.nextFloat() * 1.2f,
+                parallax = 0.04f + rnd.nextFloat() * 0.12f,
+                baseAlpha = 0.25f + rnd.nextFloat() * 0.45f,
+                accent = rnd.nextFloat() < 0.22f
+            )
+        }
+    }
     val projectedRef = remember {
         object {
             var value: List<ProjectedAlbum> = emptyList()
@@ -68,6 +101,7 @@ fun GlobeView(
     // automatique après 1.5s sans interaction.
     LaunchedEffect(Unit) {
         while (true) {
+            animT += 0.016f
             if (!dragging) {
                 when {
                     abs(flingV) > 0.0004f -> {
@@ -167,6 +201,51 @@ fun GlobeView(
         val cosX = cos(rotX)
         val sinX = sin(rotX)
 
+        // Ambiance spatiale : nébuleuse discrète aux couleurs de la palette
+        // + étoiles scintillantes en parallaxe (dessin à la phase draw,
+        // animT n'est lu qu'au moment du rendu).
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            // halo galactique principal (léger, décentré)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.accent.copy(alpha = 0.15f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.5f, h * 0.36f),
+                    radius = w * 0.85f
+                ),
+                radius = w * 0.85f,
+                center = Offset(w * 0.5f, h * 0.36f)
+            )
+            // contre-glow secondaire, plus faible
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.pillDark.copy(alpha = if (palette.isDark) 0.20f else 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.22f, h * 0.72f),
+                    radius = w * 0.55f
+                ),
+                radius = w * 0.55f,
+                center = Offset(w * 0.22f, h * 0.72f)
+            )
+            stars.forEach { s ->
+                val px = (((s.x + rotY * s.parallax) % 1f) + 1f) % 1f * w
+                val py = (((s.y + rotX * s.parallax * 0.6f) % 1f) + 1f) % 1f * h
+                val tw = 0.55f + 0.45f * sin(animT * s.twSpeed + s.phase)
+                val color = if (s.accent) palette.accent else Color.White
+                drawCircle(
+                    color = color.copy(alpha = (s.baseAlpha * tw).coerceIn(0f, 1f)),
+                    radius = s.radius * (0.6f + 0.4f * s.parallax / 0.16f),
+                    center = Offset(px, py)
+                )
+            }
+        }
+
         val projected = basePoints.map { (pt, album) ->
             val (bx, by, bz) = pt
             val x1 = bx * cosY - bz * sinY
@@ -175,8 +254,9 @@ fun GlobeView(
             val z2 = by * sinX + z1 * cosX
 
             val depth = (z2 + 1.5f) / 2.5f
-            val scale = (0.52f + depth * 0.65f) * zoom.coerceIn(0.75f, 1.45f)
-            val alpha = (0.28f + depth * 0.72f).coerceIn(0.25f, 1f)
+            val scale = (0.48f + depth * 0.69f) * zoom.coerceIn(0.75f, 1.45f)
+            // pochettes lointaines plus estompées : sensation de profondeur cosmique
+            val alpha = (0.14f + depth * 0.86f).coerceIn(0.12f, 1f)
 
             ProjectedAlbum(
                 album = album,

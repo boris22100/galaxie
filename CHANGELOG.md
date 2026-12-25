@@ -4,6 +4,16 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.4.3] - 2026-12-26
+
+### Android
+- **Globe 3D — ambiance spatiale** :
+  - Nébuleuse discrète en fond (halo radial aux couleurs de la palette, contre-glow secondaire) ;
+  - Champ de 110 étoiles scintillantes en 3 couches de parallaxe — elles glissent doucement quand on fait tourner le globe, ~22 % teintées de la couleur d'accent ;
+  - Pochettes lointaines plus estompées et légèrement réduites → sensation de profondeur cosmique.
+
+---
+
 ## [1.4.2] - 2026-12-26
 
 ### Android
