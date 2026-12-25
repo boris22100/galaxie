@@ -2,6 +2,7 @@
 
 **Galaxie** est une plateforme de streaming musical auto-hébergée, légère et souveraine, combinant une interface Web/PWA 3D (Three.js), des clients Desktop natifs (Linux/Windows via Tauri v2) et une application Android.
 
+> 📚 **Guides d'installation pas à pas** : consulter le **[Wiki](https://github.com/boris22100/galaxie/wiki)** — installation classique (Docker + dossier local) et installation S3 (Cellar/Clever Cloud, Scaleway, MinIO, R2…).
 > 📋 Historique complet des versions : consulter le **[CHANGELOG.md](./CHANGELOG.md)**.
 > 🔒 Politique de sécurité et signalement de CVE : **[SECURITY.md](./SECURITY.md)**.
 > 📘 Référence complète de l'API REST : **[docs/API.md](./docs/API.md)**.
@@ -35,6 +36,8 @@
 
 ## 🚀 Déploiement Docker (recommandé)
 
+> 📖 **Guide détaillé pas à pas** : [Wiki — Installation classique](https://github.com/boris22100/galaxie/wiki/Installation-classique).
+
 ### 1. Préparer les dossiers
 
 ```bash
@@ -50,7 +53,7 @@ services:
     container_name: galaxie
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8010:8010" # port par défaut de Galaxie (GALAXIE_PORT)
     volumes:
       - ./data:/data
       - /chemin/vers/ta/musique:/music:ro
@@ -67,9 +70,11 @@ docker compose up -d
 docker compose pull && docker compose up -d && docker image prune -f
 ```
 
+Au premier écran, créez votre **compte administrateur** : l'initialisation est verrouillée dès qu'un compte existe. Pour la protéger dès le départ, définissez `GALAXIE_SETUP_SECRET` avant le premier lancement (voir tableau des variables ci-dessous).
+
 ---
 
-## 📱 Clients natifs (Desktop & Android)
+## 📦 Télécharger les clients natifs (Desktop & Android)
 
 Les binaires précompilés (`.deb`, `.AppImage`, `.exe`/`.msi`, et APK Android signé `aarch64`) sont publiés automatiquement sur la page **[Releases](https://github.com/boris22100/galaxie/releases)** à chaque tag.
 
@@ -95,6 +100,8 @@ Projet distribué sous licence **MIT** — voir [LICENSE](./LICENSE).
 
 ## ☁️ Stockage S3 compatible, Watch folder & Healthcheck
 
+> 📖 **Guide détaillé pas à pas** : [Wiki — Installation S3](https://github.com/boris22100/galaxie/wiki/Installation-S3) (Cellar/Clever Cloud, Scaleway, MinIO, Cloudflare R2…).
+
 ### Variables d'environnement principales
 
 | Variable | Défaut | Description |
@@ -115,6 +122,22 @@ Projet distribué sous licence **MIT** — voir [LICENSE](./LICENSE).
 | `GALAXIE_BACKUP_RETENTION` | `7` | Nombre de sauvegardes `.db` conservées dans le bucket ; les plus anciennes sont supprimées. |
 
 > **Note S3** : au démarrage, Galaxie vérifie l'accessibilité du bucket et logue un diagnostic clair (bucket introuvable, identifiants refusés…). En mode S3, le watcher local est automatiquement désactivé (`GALAXIE_WATCH` inutile). La sauvegarde manuelle `GET /api/v1/admin/backup` téléverse également une copie du snapshot vers `backups/` quand S3 est actif.
+
+### Autres variables d'environnement
+
+| Variable | Défaut | Description |
+| :--- | :--- | :--- |
+| `GALAXIE_PORT` | `8010` | Port d'écoute HTTP du serveur. |
+| `GALAXIE_DATA_DIR` | `./data` | Dossier des données locales (base SQLite, pochettes, caches). |
+| `GALAXIE_MUSIC_DIR` | `./music` | Dossier de la bibliothèque musicale (mode local). |
+| `GALAXIE_SCAN_INTERVAL` | `1h` | Fréquence du scan incrémental planifié (durée Go ; `0`/`off` = désactivé). |
+| `GALAXIE_SETUP_SECRET` | — | Si définie, la création du premier compte admin exige l'en-tête `X-Setup-Secret` avec cette valeur (protection du setup sur un serveur public). |
+| `GALAXIE_ONLINE_METADATA` | `1` | Mettre `0` pour désactiver tous les appels aux services publics (Deezer, MusicBrainz, Cover Art Archive, LRCLIB) — serveur 100 % hors ligne. |
+| `GALAXIE_TRUST_PROXY` | `0` | Mettre `1` derrière un reverse proxy : `X-Forwarded-For` n'est lu que depuis les CIDR listés dans `GALAXIE_TRUSTED_PROXIES` (rate limit par IP réelle + par utilisateur). |
+| `GALAXIE_TRUSTED_PROXIES` | — | Liste CIDR des proxys de confiance (ex. `10.0.0.0/8,172.16.0.0/12`), utilisée si `GALAXIE_TRUST_PROXY=1`. |
+| `GALAXIE_MAX_TRANSCODES` | `4` | Plafond global de transcodages ffmpeg simultanés (borné 1–8). |
+| `GALAXIE_TRANSCODE_CACHE_MB` | `2048` | Taille du cache LRU de transcodage en Mo. |
+| `GALAXIE_CORS_ORIGINS` | — | Origines supplémentaires autorisées en CORS (séparées par des virgules), en complément de la liste blanche intégrée. |
 
 ### Exemple de Healthcheck Docker (`/healthz`)
 
