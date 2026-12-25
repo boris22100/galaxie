@@ -28,7 +28,7 @@ tauri-plugin-deep-link = "2"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = [
+windows = { version = "0.62", features = [
     "Foundation",
     "Media",
     "Storage_Streams",
