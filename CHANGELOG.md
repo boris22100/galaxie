@@ -4,6 +4,11 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.5.1] - 2026-12-26
+
+### Android
+- **Carte de partage (Instagram/Facebook/Plus) — badge Galaxie recentré** : le logo de l'application (rendu en tuile arrondie) et le titre « GALAXIE » forment désormais un ensemble centré horizontalement au-dessus de la carte, au lieu d'un texte collé à gauche.
+
 ## [1.5.0] - 2026-12-26
 
 ### Desktop (Tauri v2 — Windows & Linux)
