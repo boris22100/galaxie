@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, DeleteObject, HBITMAP,
+    CreateBitmap, DeleteObject, HBITMAP, HGDIOBJ,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
@@ -89,8 +89,9 @@ fn make_icon(kind: u8) -> HICON {
             hbmColor: color_bmp,
         };
         let icon = CreateIconIndirect(&info).unwrap_or_default();
-        let _ = DeleteObject(color_bmp);
-        let _ = DeleteObject(mask_bmp);
+        // windows 0.62 : DeleteObject prend HGDIOBJ (HBITMAP n'est plus coercible)
+        let _ = DeleteObject(HGDIOBJ(color_bmp.0));
+        let _ = DeleteObject(HGDIOBJ(mask_bmp.0));
         icon
     }
 }
