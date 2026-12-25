@@ -4,6 +4,13 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.4.2] - 2026-12-26
+
+### Android
+- **Retrait de la pastille de contrôle du globe** (pause/reprise + curseur de vitesse introduite en 1.4.1). Retour à la rotation douce automatique après 1,5 s d'inactivité. Le geste unifié (drag avec inertie, tap, pinch-zoom) est conservé.
+
+---
+
 ## [1.4.1] - 2026-12-26
 
 ### Android

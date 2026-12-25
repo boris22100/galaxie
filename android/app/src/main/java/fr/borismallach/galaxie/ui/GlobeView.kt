@@ -6,14 +6,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -63,8 +56,6 @@ fun GlobeView(
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var flingV by remember { mutableFloatStateOf(0f) }
-    var autoRotate by remember { mutableStateOf(api.store.globeAutoRotate) }
-    var speed by remember { mutableFloatStateOf(api.store.globeRotSpeed) }
     val cardSize = 74f
     val projectedRef = remember {
         object {
@@ -73,8 +64,8 @@ fun GlobeView(
     }
     val currentOnAlbumClick by rememberUpdatedState(onAlbumClick)
 
-    // Boucle d'animation : inertie après le geste, puis rotation automatique
-    // réglable (pause possible, vitesse persistée dans SessionStore).
+    // Boucle d'animation : inertie après le geste, puis rotation douce
+    // automatique après 1.5s sans interaction.
     LaunchedEffect(Unit) {
         while (true) {
             if (!dragging) {
@@ -83,9 +74,8 @@ fun GlobeView(
                         rotY += flingV
                         flingV *= 0.94f
                     }
-                    autoRotate && speed > 0f &&
-                        System.currentTimeMillis() - lastInteractionMs > 1500L ->
-                        rotY += 0.004f * speed
+                    System.currentTimeMillis() - lastInteractionMs > 1500L ->
+                        rotY += 0.004f
                     else -> flingV = 0f
                 }
             }
@@ -225,53 +215,8 @@ fun GlobeView(
             }
         }
 
-        // Contrôles de rotation : pause/reprise + vitesse (persistés)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(palette.pillDark.copy(alpha = 0.85f))
-                .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = {
-                    autoRotate = !autoRotate
-                    api.store.globeAutoRotate = autoRotate
-                    if (autoRotate) lastInteractionMs = 0L
-                },
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = if (autoRotate) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (autoRotate) "Arrêter la rotation" else "Relancer la rotation",
-                    tint = palette.fg,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Text(
-                text = "%.1fx".format(speed),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.fg
-            )
-            Slider(
-                value = speed,
-                onValueChange = { speed = it },
-                onValueChangeFinished = { api.store.globeRotSpeed = speed },
-                valueRange = 0.25f..3f,
-                modifier = Modifier
-                    .width(110.dp)
-                    .height(26.dp)
-            )
-        }
-
         Text(
-            text = if (autoRotate && speed > 0f) {
-                "FAIS TOURNER LE GLOBE · ${albums.size} ALBUMS"
-            } else {
-                "ROTATION EN PAUSE · ${albums.size} ALBUMS"
-            },
+            text = "FAIS TOURNER LE GLOBE · ${albums.size} ALBUMS",
             style = MaterialTheme.typography.bodySmall,
             color = palette.muted,
             maxLines = 1,
