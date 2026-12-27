@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	galaxiedb "github.com/boris22100/galaxie/internal/db"
 )
 
 const (
@@ -49,7 +52,20 @@ type Service struct {
 	corsOrigins map[string]bool
 	rateMu      sync.Mutex
 	loginRates  map[string]*rateEntry
+	// artworkKey : secret serveur persisté (table app_secrets) servant à
+	// signer les URL de pochettes pour les clients externes (Android Auto)
+	// qui téléchargent les images hors de la session de l'application.
+	artworkKey []byte
 }
+
+const (
+	// artworkTokenTTL : durée de validité d'un jeton de signature de
+	// pochettes. Les clients le renouvellent avant expiration.
+	artworkTokenTTL = 7 * 24 * time.Hour
+	// fenêtre de grâce maximale acceptée au-delà de la durée de vie
+	artworkTokenMaxTTL = 8 * 24 * time.Hour
+	artworkSecretKey   = "artwork_signing_key"
+)
 
 func UserFromContext(ctx context.Context) *User {
 	u, _ := ctx.Value(userCtxKey).(*User)
@@ -72,6 +88,15 @@ func NewService(db *sql.DB) *Service {
 		DB:          db,
 		corsOrigins: origins,
 		loginRates:  map[string]*rateEntry{},
+	}
+	// Clé de signature des URL de pochettes : générée au premier démarrage
+	// puis persistée en base (migration 4). En cas d'échec, les URL signées
+	// ne seront simplement pas disponibles (les clients retombent sur les
+	// URL de session).
+	if key, err := galaxiedb.GetOrCreateSecret(db, artworkSecretKey); err == nil {
+		if raw, err := hex.DecodeString(key); err == nil && len(raw) > 0 {
+			s.artworkKey = raw
+		}
 	}
 	// Purge des sessions expirées au démarrage (synchrone, requêtes rapides
 	// et évite toute écriture concurrente pendant la fermeture) puis toutes
@@ -360,6 +385,7 @@ func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/status", s.handleStatus)
+	mux.HandleFunc("GET /api/v1/auth/artwork-token", s.handleArtworkToken)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
@@ -369,6 +395,59 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/users", s.handleListUsers)
 	mux.HandleFunc("POST /api/v1/auth/users", s.handleCreateUser)
 	mux.HandleFunc("DELETE /api/v1/auth/users/{id}", s.handleDeleteUser)
+}
+
+// artworkHMAC calcule la signature d'expiration e (unix seconds) : le jeton
+// ne donne accès qu'aux pochettes, jamais au compte.
+func (s *Service) artworkHMAC(expiryUnix int64) []byte {
+	mac := hmac.New(sha256.New, s.artworkKey)
+	fmt.Fprintf(mac, "artwork|%d", expiryUnix)
+	return mac.Sum(nil)
+}
+
+// handleArtworkToken retourne un couple (e, k) à intégrer dans les URL de
+// pochettes : /api/v1/covers/{hash}?e=<e>&k=<k>. Route authentifiée (le
+// middleware ne la contourne pas) — le jeton retourné est dérivé du secret
+// serveur et ne vaut que pour les pochettes, avec expiration.
+func (s *Service) handleArtworkToken(w http.ResponseWriter, r *http.Request) {
+	if len(s.artworkKey) == 0 {
+		http.Error(w, "artwork signing unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	e := time.Now().Add(artworkTokenTTL).Unix()
+	writeAuthJSON(w, http.StatusOK, map[string]any{
+		"e": e,
+		"k": hex.EncodeToString(s.artworkHMAC(e)),
+	})
+}
+
+// validateArtworkQuery autorise le passage du middleware pour une URL de
+// pochette signée valide : e non expiré, non futur excessif, et signature
+// k correcte (comparaison constant-time).
+func (s *Service) validateArtworkQuery(p string, r *http.Request) bool {
+	if len(s.artworkKey) == 0 || !strings.HasPrefix(p, "/api/v1/covers/") {
+		return false
+	}
+	q := r.URL.Query()
+	e, err := strconv.ParseInt(q.Get("e"), 10, 64)
+	if err != nil || e <= 0 {
+		return false
+	}
+	now := time.Now().Unix()
+	if now > e || e > now+int64(artworkTokenMaxTTL/time.Second) {
+		return false
+	}
+	k, err := hex.DecodeString(q.Get("k"))
+	if err != nil || len(k) == 0 {
+		return false
+	}
+	return hmac.Equal(k, s.artworkHMAC(e))
+}
+
+func writeAuthJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 func (s *Service) Middleware(next http.Handler) http.Handler {
@@ -399,6 +478,15 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(p, "/api/v1/public/") || p == "/api/v1/auth/status" || p == "/api/v1/auth/setup" || p == "/api/v1/auth/login" || p == "/api/v1/auth/logout" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Pochettes signées : les clients externes (Android Auto) chargent
+		// les images avec leur propre client HTTP, sans session. Une URL
+		// signée valide (?e=&k=) passe sans session — le jeton ne vaut que
+		// pour les pochettes et expire.
+		if s.validateArtworkQuery(p, r) {
 			next.ServeHTTP(w, r)
 			return
 		}

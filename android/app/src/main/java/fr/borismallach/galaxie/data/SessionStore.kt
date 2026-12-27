@@ -35,9 +35,20 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("globe_gyro", false)
         set(value) = prefs.edit().putBoolean("globe_gyro", value).apply()
 
+    /// Jeton signé pour les pochettes (Android Auto ne partage pas le cookie de session)
+    var artworkExpiry: Long
+        get() = prefs.getLong("artwork_expiry", 0L)
+        set(value) = prefs.edit().putLong("artwork_expiry", value).apply()
+
+    /// Signature HMAC associée au jeton de pochettes
+    var artworkKey: String
+        get() = prefs.getString("artwork_key", "") ?: ""
+        set(value) = prefs.edit().putString("artwork_key", value).apply()
+
     fun isLoggedIn(): Boolean = serverUrl.isNotBlank() && cookieHeader.isNotBlank()
 
     fun clear() {
-        prefs.edit().remove("cookie_header").remove("username").apply()
+        prefs.edit().remove("cookie_header").remove("username")
+            .remove("artwork_expiry").remove("artwork_key").apply()
     }
 }

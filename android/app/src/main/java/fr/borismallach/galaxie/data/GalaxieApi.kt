@@ -1,12 +1,16 @@
 package fr.borismallach.galaxie.data
 
 import android.content.Context
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -74,6 +78,9 @@ data class StatsDto(
 class GalaxieApi(context: Context) {
     val store = SessionStore(context)
 
+    private val artworkRefreshLock = Any()
+    private var artworkRefreshInFlight = false
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -99,8 +106,53 @@ class GalaxieApi(context: Context) {
         }
     }
 
-    fun coverUrl(coverHash: String): String? =
-        if (coverHash.isNotBlank()) "${store.serverUrl}/api/v1/covers/$coverHash" else null
+    fun coverUrl(coverHash: String): String? {
+        if (coverHash.isBlank()) return null
+        val base = "${store.serverUrl}/api/v1/covers/$coverHash"
+        val expiry = store.artworkExpiry
+        val key = store.artworkKey
+        // Marge d'une heure : on rafraîchit avant expiration. Android Auto télécharge les
+        // pochettes avec son propre client HTTP, sans notre cookie de session — les URLs
+        // doivent donc porter un jeton signé (covers uniquement, expirant côté serveur).
+        return if (expiry > System.currentTimeMillis() / 1000 + 3600 && key.isNotBlank()) {
+            "$base?e=$expiry&k=$key"
+        } else {
+            scheduleArtworkTokenRefresh()
+            base
+        }
+    }
+
+    /// Récupère GET /api/v1/auth/artwork-token de façon asynchrone et le stocke.
+    /// Sans effet si non connecté ; au prochain appel de coverUrl les URLs seront signées.
+    fun scheduleArtworkTokenRefresh() {
+        if (store.serverUrl.isBlank() || store.cookieHeader.isBlank()) return
+        synchronized(artworkRefreshLock) {
+            if (artworkRefreshInFlight) return
+            artworkRefreshInFlight = true
+        }
+        val req = Request.Builder()
+            .url("${store.serverUrl}/api/v1/auth/artwork-token")
+            .get()
+            .build()
+        httpClient.newCall(req).enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) {
+                response.use { resp ->
+                    if (resp.isSuccessful) {
+                        runCatching {
+                            val o = JSONObject(resp.body?.string() ?: "")
+                            store.artworkExpiry = o.optLong("e", 0L)
+                            store.artworkKey = o.optString("k", "")
+                        }
+                    }
+                }
+                synchronized(artworkRefreshLock) { artworkRefreshInFlight = false }
+            }
+
+            override fun onFailure(call: Call, e: IOException) {
+                synchronized(artworkRefreshLock) { artworkRefreshInFlight = false }
+            }
+        })
+    }
 
     fun login(baseUrl: String, username: String, password: String): Result<Unit> {
         return runCatching {
@@ -123,6 +175,8 @@ class GalaxieApi(context: Context) {
                 store.serverUrl = cleanUrl
                 store.cookieHeader = cookies.joinToString("; ")
                 store.username = username
+                // Pochettes signées dès la connexion (utile pour Android Auto)
+                scheduleArtworkTokenRefresh()
             }
         }
     }

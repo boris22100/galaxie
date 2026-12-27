@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 
@@ -15,7 +17,7 @@ type migration struct {
 }
 
 // LatestSchemaVersion est la version courante du schéma SQLite (PRAGMA user_version).
-const LatestSchemaVersion = 3
+const LatestSchemaVersion = 4
 
 func Open(dataDir string) (*sql.DB, error) {
 	dbPath := filepath.Join(dataDir, "galaxie.db")
@@ -312,6 +314,19 @@ var migrations = []migration{
 			return nil
 		},
 	},
+	{
+		version: 4,
+		name:    "app_secrets",
+		up: func(tx *sql.Tx) error {
+			// Stockage des secrets serveur persistés (ex. clé de signature des
+			// URL de pochettes pour les clients externes type Android Auto).
+			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS app_secrets (
+				key   TEXT PRIMARY KEY,
+				value TEXT NOT NULL
+			)`)
+			return err
+		},
+	},
 }
 
 func migrate(conn *sql.DB) error {
@@ -352,4 +367,33 @@ func migrate(conn *sql.DB) error {
 		current = m.version
 	}
 	return nil
+}
+
+// GetOrCreateSecret retourne le secret persisté sous la clé donnée, en le
+// générant (32 octets aléatoires, hex) au premier accès. Utilisé pour les
+// secrets qui doivent survivre aux redémarrages (ex. signature des URL de
+// pochettes) sans dépendre d'une variable d'environnement.
+func GetOrCreateSecret(conn *sql.DB, key string) (string, error) {
+	var value string
+	err := conn.QueryRow(`SELECT value FROM app_secrets WHERE key = ?`, key).Scan(&value)
+	if err == nil && value != "" {
+		return value, nil
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate secret: %w", err)
+	}
+	value = hex.EncodeToString(raw)
+	if _, err := conn.Exec(`INSERT INTO app_secrets (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO NOTHING`, key, value); err != nil {
+		return "", err
+	}
+	// Relit : un autre process a pu insérer en même temps.
+	if err := conn.QueryRow(`SELECT value FROM app_secrets WHERE key = ?`, key).Scan(&value); err != nil {
+		return "", err
+	}
+	return value, nil
 }
