@@ -18,6 +18,7 @@ Les routes `/api/v1/admin/*` et `/api/v1/auth/users*` nécessitent le rôle `adm
 | Méthode | Endpoint | Accès | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/auth/status` | **Public** | Indique si l'instance est initialisée et retourne l'utilisateur courant. |
+| `GET` | `/api/v1/auth/artwork-token` | Utilisateur | Retourne un jeton signé HMAC (dérivé d'un secret serveur, valable 7 jours) à ajouter aux URLs de pochettes (`/api/v1/covers/{hash}?e=…&k=…`). Utile aux clients dont le lecteur système (ex. Android Auto) télécharge lui-même les images sans partager le cookie de session. Valable uniquement pour les pochettes, jamais pour les autres routes. |
 | `POST` | `/api/v1/auth/setup` | **Public** | Crée le premier compte administrateur (si aucun utilisateur n'existe). |
 | `POST` | `/api/v1/auth/login` | **Public** | Authentification (`username`, `password`) avec rate-limit par IP. |
 | `POST` | `/api/v1/auth/logout` | **Public** | Révoque la session courante et supprime le cookie. |

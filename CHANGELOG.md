@@ -4,6 +4,14 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.6.1] - 2026-12-27
+
+### Serveur
+- **Pochettes accessibles dans Android Auto** : les clients peuvent obtenir un jeton signé HMAC via `GET /api/v1/auth/artwork-token` (authentifié) et l'ajouter aux URLs de pochettes (`/api/v1/covers/{hash}?e=…&k=…`). Android Auto télécharge en effet les pochettes avec son propre client HTTP, sans le cookie de session — elles renvoyaient donc 401. Le jeton est dérivé d'un secret serveur (32 octets, table `app_secrets`, migration v4), valable 7 jours, accepté **uniquement** sur les pochettes (jamais pour le reste de l'API), avec vérification en temps constant.
+
+### Android
+- **URL de pochettes signées** : l'app récupère le jeton à la connexion puis le rafraîchit automatiquement avant expiration, et signe chaque URL de pochette. Les pochettes d'albums apparaissent désormais dans Android Auto.
+
 ## [1.6.0] - 2026-12-25
 
 ### Serveur
