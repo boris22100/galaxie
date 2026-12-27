@@ -34,6 +34,16 @@ export function fallbackDataUrl(title: string, sub: string, bg = '#133542'): str
   return c.toDataURL();
 }
 
+/// Hi-Res : au moins 24 bits ou fréquence d'échantillonnage supérieure à 48 kHz
+export function isHiResTrack(t: Pick<Track, 'bit_depth' | 'sample_rate'>): boolean {
+  return Boolean((t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000));
+}
+
+/// Badge HTML « HI-RES » (chaîne vide si la piste n'est pas Hi-Res)
+export function hiResBadge(t: Pick<Track, 'bit_depth' | 'sample_rate'>): string {
+  return isHiResTrack(t) ? '<span class="hires-badge">HI-RES</span>' : '';
+}
+
 export function formatAudioSpecs(t: Track): string {
   const parts: string[] = [];
   if (t.format) parts.push(t.format.toUpperCase());
@@ -42,10 +52,9 @@ export function formatAudioSpecs(t: Track): string {
     const khz = t.sample_rate % 1000 === 0 ? `${t.sample_rate / 1000} kHz` : `${(t.sample_rate / 1000).toFixed(1)} kHz`;
     parts.push(khz);
   }
-  const isHiRes = Boolean((t.bit_depth && t.bit_depth >= 24) || (t.sample_rate && t.sample_rate > 48000));
   const label = parts.join(' · ');
   if (!label) return '';
-  return isHiRes ? `<span class="hires-badge">HI-RES</span> ${label}` : label;
+  return isHiResTrack(t) ? `<span class="hires-badge">HI-RES</span> ${label}` : label;
 }
 
 export function formatListeningDuration(ms: number): string {

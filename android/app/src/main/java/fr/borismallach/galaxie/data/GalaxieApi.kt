@@ -31,8 +31,28 @@ data class TrackDto(
     val coverHash: String,
     val durationMs: Long,
     val format: String = "",
+    val sampleRate: Int = 0,
+    val bitDepth: Int = 0,
     val isFavorite: Boolean = false
 )
+
+/// Hi-Res : au moins 24 bits ou fréquence d'échantillonnage supérieure à 48 kHz
+/// (mêmes critères que le badge de l'interface web).
+fun TrackDto.isHiRes(): Boolean = bitDepth >= 24 || sampleRate > 48000
+
+/// Spécifications audio à afficher, ex. « HI-RES · FLAC · 24-bit · 96 kHz ».
+/// Renvoie null si aucune information n'est connue.
+fun TrackDto.audioSpecs(): String? {
+    val parts = mutableListOf<String>()
+    if (isHiRes()) parts.add("HI-RES")
+    if (format.isNotBlank()) parts.add(format.uppercase())
+    if (bitDepth >= 16) parts.add("$bitDepth-bit")
+    if (sampleRate > 0) {
+        val khz = sampleRate / 1000.0
+        parts.add("${if (khz == khz.toLong().toDouble()) khz.toLong().toString() else khz.toString()} kHz")
+    }
+    return if (parts.isEmpty()) null else parts.joinToString(" · ")
+}
 
 data class PlaylistDto(
     val id: Long,
@@ -347,6 +367,8 @@ class GalaxieApi(context: Context) {
             coverHash = o.optString("cover_hash", ""),
             durationMs = o.optLong("duration_ms", 0L),
             format = o.optString("format", ""),
+            sampleRate = o.optInt("sample_rate", 0),
+            bitDepth = o.optInt("bit_depth", 0),
             isFavorite = o.optBoolean("is_favorite", false)
         )
     }

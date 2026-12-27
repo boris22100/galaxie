@@ -43,6 +43,7 @@ import {
   formatAudioSpecs,
   formatLastSeen,
   formatListeningDuration,
+  hiResBadge,
   parseLrc,
 } from './utils/format';
 import { isNativeApp, getServerUrl, setServerUrl, setAuthToken, clearAuthToken, mediaUrl } from './remote';
@@ -368,7 +369,7 @@ function renderTrackList(tracks: Track[], headerHtml = '', playlistId?: number, 
     row.innerHTML = `
       <div class="list-meta">
         <div class="list-title">${t.track_num ? t.track_num + '. ' : ''}${escapeHtml(t.title)}${offlineTag}</div>
-        <div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)} ${dur ? '· ' + dur : ''} · ${t.format.toUpperCase()}</div>
+        <div class="list-sub">${escapeHtml(t.artist)} — ${escapeHtml(t.album)} ${hiResBadge(t)} ${dur ? '· ' + dur : ''} · ${t.format.toUpperCase()}</div>
       </div>
       <div class="queue-actions">
         <button class="icon-btn btn-play-next" title="Lire ensuite">⤴</button>

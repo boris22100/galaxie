@@ -4,6 +4,15 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.6.2] - 2026-12-27
+
+### Mention Hi-Res partout (critères : 24 bits ou > 48 kHz)
+
+- **Android Auto** : chaque titre expose désormais ses spécifications audio en sous-titre (ex. « HI-RES · FLAC · 24-bit · 96 kHz »), affichées sous le titre dans l'interface Auto.
+- **App Android** : badge/mention Hi-Res dans les listes de titres, dans la pilule de lecture compacte et dans le lecteur déplié. Les formats non Hi-Res affichent simplement « FLAC · 16-bit · 44.1 kHz ».
+- **Web** : badge HI-RES ajouté dans les listes de titres (album, recherche, file d'attente) en plus de la barre « En lecture » qui l'avait déjà. Le calcul du badge est factorisé (`isHiResTrack`, mêmes critères que la playlist intelligente « Hi-Res Audio » du serveur).
+- Aucun changement serveur : l'API renvoyait déjà `sample_rate` et `bit_depth` sur toutes les routes de titres.
+
 ## [1.6.1] - 2026-12-27
 
 ### Serveur

@@ -43,6 +43,7 @@ fun WebStylePlayerBar(
     isPlaying: Boolean,
     title: String,
     artist: String,
+    specs: String,
     artUri: Uri?
 ) {
     val scope = rememberCoroutineScope()
@@ -113,7 +114,7 @@ fun WebStylePlayerBar(
                         )
                         if (artist.isNotBlank()) {
                             Text(
-                                artist,
+                                if (specs.isNotBlank()) "$artist · $specs" else artist,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
@@ -171,6 +172,16 @@ fun WebStylePlayerBar(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = palette.muted
+                                )
+                            }
+                            if (specs.isNotBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    specs,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = palette.muted
                                 )
                             }

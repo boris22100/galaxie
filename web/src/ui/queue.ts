@@ -1,4 +1,5 @@
 import type { Track } from '../types';
+import { hiResBadge } from '../utils/format';
 
 export interface QueueViewDeps {
   openPanel: (title: string) => void;
@@ -88,7 +89,7 @@ export function openQueueViewPanel(deps: QueueViewDeps): void {
     row.innerHTML = `
       <div class="list-meta">
         <div class="list-title">${prefix}${deps.escapeHtml(t.title)}</div>
-        <div class="list-sub">${deps.escapeHtml(t.artist)} — ${deps.escapeHtml(t.album)} ${dur ? '· ' + dur : ''}</div>
+        <div class="list-sub">${deps.escapeHtml(t.artist)} — ${deps.escapeHtml(t.album)} ${hiResBadge(t)} ${dur ? '· ' + dur : ''}</div>
       </div>
       <div class="queue-actions">
         ${idx > 0 ? '<button class="icon-btn btn-q-up" title="Monter">↑</button>' : ''}
