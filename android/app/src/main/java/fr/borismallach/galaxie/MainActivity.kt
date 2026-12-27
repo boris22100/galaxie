@@ -302,6 +302,7 @@ fun LibraryScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf("Aucune lecture") }
     var currentArtist by remember { mutableStateOf("") }
+    var currentSpecs by remember { mutableStateOf("") }
     var currentArtUri by remember { mutableStateOf<Uri?>(null) }
     var useGlobeView by remember { mutableStateOf(true) }
     var sleepMinutesLeft by remember { mutableIntStateOf(0) }
@@ -322,6 +323,7 @@ fun LibraryScreen(
             override fun onMediaMetadataChanged(meta: MediaMetadata) {
                 currentTitle = meta.title?.toString() ?: "Galaxie"
                 currentArtist = meta.artist?.toString() ?: ""
+                currentSpecs = meta.subtitle?.toString() ?: ""
                 currentArtUri = meta.artworkUri
             }
         }
@@ -329,6 +331,7 @@ fun LibraryScreen(
             isPlaying = it.isPlaying
             currentTitle = it.mediaMetadata.title?.toString() ?: "Aucune lecture"
             currentArtist = it.mediaMetadata.artist?.toString() ?: ""
+            currentSpecs = it.mediaMetadata.subtitle?.toString() ?: ""
             currentArtUri = it.mediaMetadata.artworkUri
             it.addListener(listener)
         }
@@ -368,6 +371,7 @@ fun LibraryScreen(
                     MediaMetadata.Builder()
                         .setTitle(t.title)
                         .setArtist(t.artist)
+                        .setSubtitle(t.audioSpecs())
                         .setAlbumTitle(t.album)
                         .setArtworkUri(api.coverUrl(t.coverHash)?.let(Uri::parse))
                         .build()
@@ -495,6 +499,7 @@ fun LibraryScreen(
                     isPlaying = isPlaying,
                     title = currentTitle,
                     artist = currentArtist,
+                    specs = currentSpecs,
                     artUri = currentArtUri
                 )
             }
@@ -729,7 +734,10 @@ private fun TrackListView(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
-                        Text("${t.artist} — ${t.album}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                        Text(
+                            listOfNotNull("${t.artist} — ${t.album}", t.audioSpecs()).joinToString("  ·  "),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted
+                        )
                     }
                     if (t.durationMs > 0) {
                         Text(formatDuration(t.durationMs), style = MaterialTheme.typography.bodySmall, color = palette.muted)

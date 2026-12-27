@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import fr.borismallach.galaxie.data.GalaxieApi
 import fr.borismallach.galaxie.data.TrackDto
+import fr.borismallach.galaxie.data.audioSpecs
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -116,6 +117,9 @@ class GalaxieMediaService : MediaLibraryService() {
         val meta = MediaMetadata.Builder()
             .setTitle(t.title)
             .setArtist(t.artist)
+            // Sous-titre avec specs audio (ex. « HI-RES · FLAC · 24-bit · 96 kHz »),
+            // affiché par Android Auto sous le titre.
+            .setSubtitle(t.audioSpecs())
             .setAlbumTitle(t.album)
             .setArtworkUri(api.coverUrl(t.coverHash)?.let(Uri::parse))
             .setIsBrowsable(false)

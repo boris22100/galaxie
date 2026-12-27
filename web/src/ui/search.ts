@@ -1,4 +1,5 @@
 import type { Album, Track } from '../types';
+import { hiResBadge } from '../utils/format';
 
 export interface SearchViewDeps {
   openPanel: (title: string) => void;
@@ -52,7 +53,7 @@ export function openSearchViewPanel(deps: SearchViewDeps): void {
       filteredTracks.forEach((t: Track, idx: number) => {
         const row = document.createElement('div');
         row.className = 'list-row';
-        row.innerHTML = `<div class="list-meta"><div class="list-title">${deps.escapeHtml(t.title)}</div><div class="list-sub">${deps.escapeHtml(t.artist)} — ${deps.escapeHtml(t.album)} · ${(t.format || '').toUpperCase()}</div></div>`;
+        row.innerHTML = `<div class="list-meta"><div class="list-title">${deps.escapeHtml(t.title)}</div><div class="list-sub">${deps.escapeHtml(t.artist)} — ${deps.escapeHtml(t.album)} ${hiResBadge(t)} · ${(t.format || '').toUpperCase()}</div></div>`;
         row.addEventListener('click', () => deps.playQueue(filteredTracks, idx));
         results.appendChild(row);
       });
