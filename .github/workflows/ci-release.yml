@@ -109,6 +109,43 @@ jobs:
           npx playwright install --with-deps chromium
           GALAXIE_BASE_URL=http://127.0.0.1:8010 npx playwright test
 
+  android-compile:
+    name: Compilation Kotlin (Android)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Détecter les changements sous android/
+        id: changes
+        run: |
+          BASE="${{ github.base_ref }}"
+          git fetch --no-tags origin "$BASE"
+          if git diff --name-only "origin/$BASE" HEAD | grep -q '^android/'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Aucun fichier modifié sous android/ — compilation Kotlin ignorée."
+          fi
+
+      - name: Setup Java 17
+        if: steps.changes.outputs.changed == 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle
+        if: steps.changes.outputs.changed == 'true'
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Compilation Kotlin (assembleDebug, sans signature)
+        if: steps.changes.outputs.changed == 'true'
+        working-directory: android
+        run: gradle :app:assembleDebug --no-daemon
+
   docker:
     name: Build & Push Docker (amd64 / arm64)
     needs: [security-and-test, e2e]
