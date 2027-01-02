@@ -505,6 +505,12 @@ fun LibraryScreen(
             }
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                val openAlbum: (AlbumDto) -> Unit = { album ->
+                    subTitle = album.title
+                    scope.launch {
+                        subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
+                    }
+                }
                 when {
                     subTracks != null -> TrackListView(subTracks!!, api, imageLoader, palette, ::playList)
                     subAlbums != null -> AlbumGridView(subAlbums!!, api, imageLoader, palette) { album ->
@@ -514,12 +520,6 @@ fun LibraryScreen(
                         }
                     }
                     section == NavSection.ALBUMS -> {
-                        val openAlbum: (AlbumDto) -> Unit = { album ->
-                            subTitle = album.title
-                            scope.launch {
-                                subTracks = withContext(Dispatchers.IO) { runCatching { api.getAlbumTracks(album.id) }.getOrDefault(emptyList()) }
-                            }
-                        }
                         if (useGlobeView) {
                             GlobeView(albums, api, imageLoader, palette, openAlbum)
                         } else {
