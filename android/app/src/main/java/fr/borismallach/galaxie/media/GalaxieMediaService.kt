@@ -170,13 +170,13 @@ class GalaxieMediaService : MediaLibraryService() {
                             browsableItem("album:${it.id}", it.title, it.artist, api.coverUrl(it.coverHash)?.let(Uri::parse))
                         }
                         parentId == NODE_ARTISTS -> api.getArtists().map {
-                            browsableItem("artist:${it.id}", it.name, "${it.albumCount} album(s)")
+                            browsableItem("artist:${it.id}", it.name, "${it.albumCount} album(s)", api.coverUrl(it.imageHash)?.let(Uri::parse))
                         }
                         parentId == NODE_GENRES -> api.getGenres().map {
-                            browsableItem("genre:${it.name}", it.name, "${it.count} album(s)")
+                            browsableItem("genre:${it.name}", it.name, "${it.count} album(s)", api.coverUrl(it.coverHash)?.let(Uri::parse))
                         }
                         parentId == NODE_PLAYLISTS -> api.getPlaylists().map {
-                            browsableItem("playlist:${it.id}", it.name, "${it.trackCount} titres")
+                            browsableItem("playlist:${it.id}", it.name, "${it.trackCount} titres", api.coverUrl(it.coverHash)?.let(Uri::parse))
                         }
                         parentId == NODE_SMART_PLAYLISTS -> api.getSmartPlaylists().map {
                             browsableItem("smart:${it.key}", it.name, it.description)

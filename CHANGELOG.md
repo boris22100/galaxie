@@ -4,6 +4,15 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.6.3] - 2026-12-27
+
+### Pochettes d'albums sur tous les écrans (app + Android Auto)
+
+- **Serveur** : les listes de genres, d'années et de playlists renvoient désormais une `cover_hash` représentative (première album du genre / de l'année, premier morceau de la playlist). L'API d'artistes exposait déjà `image_hash`.
+- **App Android** : les écrans Artistes, Genres, Années et Playlists affichent maintenant une vignette (image d'artiste ou pochette) au lieu d'une simple ligne de texte. La **recherche** montre désormais aussi les albums trouvés, avec leurs pochettes, au-dessus des titres.
+- **Android Auto** : les nœuds Artistes, Genres et Playlists exposent une pochette dans l'arborescence Auto (les Albums et tous les titres l'avaient déjà).
+- Rappel : l'interface de lecture affichée **dans** Android Auto est celle imposée par Google — l'app ne peut pas y dessiner son propre lecteur. Galaxie fournit à Auto toutes ses métadonnées (titre, artiste, album, specs Hi-Res en sous-titre, pochette).
+
 ## [1.6.2] - 2026-12-27
 
 ### Mention Hi-Res partout (critères : 24 bits ou > 48 kHz)
