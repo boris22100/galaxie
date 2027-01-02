@@ -76,6 +76,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/albums/{id}", s.handleAlbum)
 	mux.HandleFunc("GET /api/v1/tracks", s.handleAllTracks)
 	mux.HandleFunc("GET /api/v1/tracks/random", s.handleRandomTracks)
+	mux.HandleFunc("GET /api/v1/tracks/{id}", s.handleTrack)
 	mux.HandleFunc("GET /api/v1/artists", s.handleArtists)
 	mux.HandleFunc("GET /api/v1/artists/{id}/albums", s.handleArtistAlbums)
 	mux.HandleFunc("GET /api/v1/genres", s.handleGenres)
@@ -206,6 +207,27 @@ func (s *Server) handleAllTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	writeJSON(w, scanTracks(rows))
+}
+
+func (s *Server) handleTrack(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	rows, err := s.DB.Query(trackSelectForUser+` WHERE t.id = ?`, uid, uid, id)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer rows.Close()
+	tracks := scanTracks(rows)
+	if len(tracks) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, tracks[0])
 }
 
 func (s *Server) handleRandomTracks(w http.ResponseWriter, r *http.Request) {

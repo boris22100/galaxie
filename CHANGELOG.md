@@ -4,6 +4,15 @@ Toutes les évolutions notables de **Galaxie** sont consignées dans ce fichier.
 
 ---
 
+## [1.6.4] - 2027-01-02
+
+### Android Auto : file d'album complète → boutons suivant/précédent
+
+- **Cause** : quand une lecture est lancée depuis la navigation Android Auto, Auto n'envoie qu'un **seul titre** à l'app. La file de lecture se réduisait donc à une piste : Auto masquait le bouton « suivant » (et le « précédent » ne servait qu'à relancer le titre).
+- **Correction** : le service reconstruit désormais la **file de l'album complet** (titre cliqué en premier, puis le reste de l'album dans l'ordre) exactement comme l'app avec sa fonction `playList()` — les boutons précédent/suivant naviguent dans tout l'album.
+- **Serveur** : nouvelle route `GET /api/v1/tracks/{id}` (détail d'une piste, mêmes champs que la liste) pour retrouver l'album d'un titre, + test dédié.
+- La charte graphique de l'app reste impossible à appliquer **dans** Auto : l'interface d'Auto est imposée par Google (aucune app tierce ne peut y dessiner la sienne). Galaxie alimente Auto en données : titre, artiste, album, sous-titre Hi-Res, pochettes.
+
 ## [1.6.3] - 2026-12-27
 
 ### Pochettes d'albums sur tous les écrans (app + Android Auto)

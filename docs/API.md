@@ -40,6 +40,7 @@ Les routes `/api/v1/admin/*` et `/api/v1/auth/users*` nécessitent le rôle `adm
 | `GET` | `/api/v1/albums/{id}` | Détails et pistes d'un album. |
 | `GET` | `/api/v1/tracks` | Liste complète des pistes. |
 | `GET` | `/api/v1/tracks/random` | Sélection aléatoire de pistes. |
+| `GET` | `/api/v1/tracks/{id}` | Détail d'une piste (mêmes champs que la liste). |
 | `GET` | `/api/v1/tracks/{id}/lyrics` | Paroles synchronisées (LRC) ou texte brut. |
 | `POST` | `/api/v1/tracks/{id}/favorite` | Bascule le statut favori d'une piste. |
 | `POST` | `/api/v1/tracks/{id}/play` | Enregistre une écoute (stats + scrobbling). |

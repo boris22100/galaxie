@@ -226,6 +226,11 @@ class GalaxieApi(context: Context) {
     fun getAlbums(): List<AlbumDto> = parseAlbums(JSONArray(getRaw("/api/v1/globe")))
     fun getAllTracks(): List<TrackDto> = parseTracks(getRaw("/api/v1/tracks"))
     fun getAlbumTracks(albumId: Long): List<TrackDto> = parseTracks(getRaw("/api/v1/albums/$albumId"))
+
+    fun getTrack(id: Long): TrackDto {
+        val o = JSONObject(getRaw("/api/v1/tracks/$id"))
+        return parseTracksArray(JSONArray().put(o)).first()
+    }
     fun getPlaylistTracks(playlistId: Long): List<TrackDto> = parseTracks(getRaw("/api/v1/playlists/$playlistId"))
     fun getFavorites(): List<TrackDto> = parseTracks(getRaw("/api/v1/favorites"))
     fun getRecent(): List<TrackDto> = parseTracks(getRaw("/api/v1/recent"))
