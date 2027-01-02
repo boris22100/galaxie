@@ -223,17 +223,43 @@ class GalaxieMediaService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
-            val resolved = mediaItems.map { item ->
-                if (item.localConfiguration != null) {
-                    item
-                } else if (item.mediaId.startsWith("track:")) {
-                    val id = item.mediaId.removePrefix("track:").toLong()
-                    item.buildUpon().setUri(api.streamUrl(id)).build()
-                } else {
-                    item
+            val future = SettableFuture.create<MutableList<MediaItem>>()
+            ioExecutor.execute {
+                val resolved = mutableListOf<MediaItem>()
+                var expanded = false
+                val first = mediaItems.firstOrNull()
+                // Auto n'envoie qu'un seul titre quand on lance une lecture depuis la
+                // navigation : sans file, Auto masque le bouton « suivant ». On reconstruit
+                // la file de l'album complet (titre cliqué en premier, puis le reste de
+                // l'album dans l'ordre), comme le fait l'app avec playList().
+                if (mediaItems.size == 1 && first != null && first.localConfiguration == null && first.mediaId.startsWith("track:")) {
+                    try {
+                        val id = first.mediaId.removePrefix("track:").toLong()
+                        val clicked = api.getTrack(id)
+                        resolved.add(trackToMediaItem(clicked))
+                        api.getAlbumTracks(clicked.albumId)
+                            .filter { it.id != clicked.id }
+                            .forEach { resolved.add(trackToMediaItem(it)) }
+                        expanded = true
+                    } catch (_: Exception) {
+                        resolved.clear()
+                    }
                 }
-            }.toMutableList()
-            return Futures.immediateFuture(resolved)
+                if (!expanded) {
+                    mediaItems.mapTo(resolved) { item ->
+                        if (item.localConfiguration != null) {
+                            item
+                        } else if (item.mediaId.startsWith("track:")) {
+                            val id = item.mediaId.removePrefix("track:").toLong()
+                            item.buildUpon().setUri(api.streamUrl(id)).build()
+                        } else {
+                            item
+                        }
+                    }
+                }
+                future.set(resolved)
+            }
+            return future
         }
     }
 }

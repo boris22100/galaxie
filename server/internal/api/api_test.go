@@ -268,3 +268,57 @@ func TestAPIv163CoversOnGenresYearsPlaylists(t *testing.T) {
 		t.Fatalf("playlists attendues avec cover_hash, obtenu %+v", playlists)
 	}
 }
+
+func TestAPIv164SingleTrack(t *testing.T) {
+	conn, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer conn.Close()
+
+	_, _ = conn.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`)
+	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('King Crimson', 'king crimson')`)
+	arID, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre) VALUES (?, 'Discipline', 1981, 'Prog Rock')`, arID)
+	alID, _ := res.LastInsertId()
+	res, err = conn.Exec(`
+		INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format, sample_rate, bit_depth)
+		VALUES (?, ?, 'Elephant Talk', 1, 1, 283000, '/x.flac', 1000, 1000, 'flac', 96000, 24)
+	`, alID, arID)
+	if err != nil {
+		t.Fatalf("insert track: %v", err)
+	}
+	trID, _ := res.LastInsertId()
+
+	srv := &Server{DB: conn, MusicDir: "/music"}
+	mux := http.NewServeMux()
+	srv.RegisterRoutes(mux)
+
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/tracks/1", nil))
+	if rr.Code != 200 {
+		t.Fatalf("GET /tracks/1 status %d: %s", rr.Code, rr.Body.String())
+	}
+	var tr struct {
+		ID       int64  `json:"id"`
+		Title    string `json:"title"`
+		AlbumID  int64  `json:"album_id"`
+		BitDepth int    `json:"bit_depth"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &tr)
+	if tr.ID != trID || tr.Title != "Elephant Talk" || tr.AlbumID != alID || tr.BitDepth != 24 {
+		t.Fatalf("piste inattendue: %+v", tr)
+	}
+
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/tracks/999", nil))
+	if rr.Code != 404 {
+		t.Fatalf("GET /tracks/999 attendu 404, obtenu %d", rr.Code)
+	}
+
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/tracks/abc", nil))
+	if rr.Code != 400 {
+		t.Fatalf("GET /tracks/abc attendu 400, obtenu %d", rr.Code)
+	}
+}
