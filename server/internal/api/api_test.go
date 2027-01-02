@@ -208,3 +208,63 @@ func TestAPIv074PlaylistOpsTrackEditAndOrphanCleanup(t *testing.T) {
 		t.Fatalf("POST /playlists/1/duplicate status %d", rr.Code)
 	}
 }
+
+func TestAPIv163CoversOnGenresYearsPlaylists(t *testing.T) {
+	conn, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer conn.Close()
+
+	_, _ = conn.Exec(`INSERT INTO users (id, username, password_hash, role) VALUES (1, 'boris', 'hash', 'admin')`)
+
+	res, _ := conn.Exec(`INSERT INTO artists (name, sort_name) VALUES ('Talk Talk', 'talk talk')`)
+	arID, _ := res.LastInsertId()
+	res, _ = conn.Exec(`INSERT INTO albums (artist_id, title, year, genre, cover_hash) VALUES (?, 'Spirit of Eden', 1988, 'Post-Rock', 'coverHASH123')`, arID)
+	alID, _ := res.LastInsertId()
+	res, err = conn.Exec(`
+		INSERT INTO tracks (album_id, artist_id, title, track_num, disc_num, duration_ms, file_path, file_size, file_mtime, format)
+		VALUES (?, ?, 'I Believe in You', 1, 1, 368000, '/music/Talk Talk/x.flac', 1000, 1000, 'flac')
+	`, alID, arID)
+	if err != nil {
+		t.Fatalf("insert track: %v", err)
+	}
+	trID, _ := res.LastInsertId()
+
+	plRes, _ := conn.Exec(`INSERT INTO playlists (user_id, name) VALUES (1, 'Calm')`)
+	plID, _ := plRes.LastInsertId()
+	_, _ = conn.Exec(`INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, 1)`, plID, trID)
+
+	srv := &Server{DB: conn, MusicDir: "/music"}
+	mux := http.NewServeMux()
+	srv.RegisterRoutes(mux)
+
+	// Genres : cover_hash du premier album du genre
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/genres", nil))
+	var genres []map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &genres)
+	if len(genres) != 1 || genres[0]["cover_hash"] != "coverHASH123" {
+		t.Fatalf("genres attendus avec cover_hash, obtenu %+v", genres)
+	}
+
+	// Années : cover_hash d'une album de l'année
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/years", nil))
+	var yearsResp struct {
+		Years []map[string]any `json:"years"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &yearsResp)
+	if len(yearsResp.Years) != 1 || yearsResp.Years[0]["cover_hash"] != "coverHASH123" {
+		t.Fatalf("années attendues avec cover_hash, obtenu %+v", yearsResp)
+	}
+
+	// Playlists : cover_hash du premier morceau
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/playlists", nil))
+	var playlists []map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &playlists)
+	if len(playlists) != 1 || playlists[0]["cover_hash"] != "coverHASH123" {
+		t.Fatalf("playlists attendues avec cover_hash, obtenu %+v", playlists)
+	}
+}

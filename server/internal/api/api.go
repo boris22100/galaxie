@@ -312,10 +312,28 @@ func (s *Server) handleGenres(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(keys)
 
+	// Pochette représentative par genre : première album (ordre de lecture) portant ce genre.
+	genreCovers := map[string]string{}
+	if covRows, cErr := s.DB.Query(`SELECT genre, cover_hash FROM albums WHERE cover_hash <> ''`); cErr == nil {
+		for covRows.Next() {
+			var rawGenre, cov string
+			if covRows.Scan(&rawGenre, &cov) != nil {
+				continue
+			}
+			for _, g := range splitGenres(rawGenre) {
+				k := strings.ToLower(g)
+				if _, ok := genreCovers[k]; !ok {
+					genreCovers[k] = cov
+				}
+			}
+		}
+		covRows.Close()
+	}
+
 	res := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
 		st := byKey[k]
-		res = append(res, map[string]any{"name": st.name, "album_count": st.count})
+		res = append(res, map[string]any{"name": st.name, "album_count": st.count, "cover_hash": genreCovers[k]})
 	}
 	writeJSON(w, res)
 }
@@ -357,12 +375,25 @@ func (s *Server) handleYears(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
+	// Pochette représentative par année : une album de cette année (couverture déterministe).
+	yearCovers := map[int]string{}
+	if covRows, cErr := s.DB.Query(`SELECT year, COALESCE(MAX(cover_hash), '') FROM albums WHERE year > 0 AND cover_hash <> '' GROUP BY year`); cErr == nil {
+		for covRows.Next() {
+			var y int
+			var cov string
+			if covRows.Scan(&y, &cov) == nil {
+				yearCovers[y] = cov
+			}
+		}
+		covRows.Close()
+	}
+
 	years := []map[string]any{}
 	decadeCounts := map[int]int{}
 	for rows.Next() {
 		var y, cnt int
 		if rows.Scan(&y, &cnt) == nil {
-			years = append(years, map[string]any{"year": y, "album_count": cnt})
+			years = append(years, map[string]any{"year": y, "album_count": cnt, "cover_hash": yearCovers[y]})
 			decadeCounts[(y/10)*10] += cnt
 		}
 	}
@@ -469,7 +500,12 @@ func (s *Server) handleMarkPlayed(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
 	rows, err := s.DB.Query(`
-		SELECT p.id, p.name, COUNT(pt.track_id)
+		SELECT p.id, p.name, COUNT(pt.track_id),
+			COALESCE((SELECT al.cover_hash FROM playlist_tracks pt2
+				JOIN tracks t2 ON t2.id = pt2.track_id
+				JOIN albums al ON al.id = t2.album_id
+				WHERE pt2.playlist_id = p.id
+				ORDER BY pt2.position, pt2.track_id LIMIT 1), '')
 		FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
 		WHERE p.user_id = ?
 		GROUP BY p.id ORDER BY p.name
@@ -484,8 +520,9 @@ func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
 		var id int64
 		var name string
 		var cnt int
-		if rows.Scan(&id, &name, &cnt) == nil {
-			res = append(res, map[string]any{"id": id, "name": name, "track_count": cnt})
+		var cov string
+		if rows.Scan(&id, &name, &cnt, &cov) == nil {
+			res = append(res, map[string]any{"id": id, "name": name, "track_count": cnt, "cover_hash": cov})
 		}
 	}
 	writeJSON(w, res)

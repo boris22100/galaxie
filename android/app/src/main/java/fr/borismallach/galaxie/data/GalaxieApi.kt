@@ -57,7 +57,8 @@ fun TrackDto.audioSpecs(): String? {
 data class PlaylistDto(
     val id: Long,
     val name: String,
-    val trackCount: Int
+    val trackCount: Int,
+    val coverHash: String = ""
 )
 
 data class ArtistDto(
@@ -69,12 +70,14 @@ data class ArtistDto(
 
 data class GenreDto(
     val name: String,
-    val count: Int
+    val count: Int,
+    val coverHash: String = ""
 )
 
 data class YearDto(
     val year: Int,
-    val count: Int
+    val count: Int,
+    val coverHash: String = ""
 )
 
 data class SmartPlaylistDto(
@@ -250,7 +253,8 @@ class GalaxieApi(context: Context) {
             val o = arr.getJSONObject(i)
             GenreDto(
                 name = o.optString("genre", o.optString("name", "")),
-                count = o.optInt("count", o.optInt("album_count", 0))
+                count = o.optInt("count", o.optInt("album_count", 0)),
+                coverHash = o.optString("cover_hash", "")
             )
         }
     }
@@ -268,7 +272,8 @@ class GalaxieApi(context: Context) {
             val o = arr.getJSONObject(i)
             YearDto(
                 year = o.optInt("year", 0),
-                count = o.optInt("album_count", o.optInt("count", 0))
+                count = o.optInt("album_count", o.optInt("count", 0)),
+                coverHash = o.optString("cover_hash", "")
             )
         }
     }
@@ -283,7 +288,8 @@ class GalaxieApi(context: Context) {
             PlaylistDto(
                 id = o.optLong("id"),
                 name = o.optString("name", "Playlist"),
-                trackCount = o.optInt("track_count", 0)
+                trackCount = o.optInt("track_count", 0),
+                coverHash = o.optString("cover_hash", "")
             )
         }
     }

@@ -528,8 +528,10 @@ fun LibraryScreen(
                     }
                     section == NavSection.ALL_SONGS || section == NavSection.FAVORITES || section == NavSection.RECENT ->
                         TrackListView(tracks, api, imageLoader, palette, ::playList)
-                    section == NavSection.ARTISTS -> SimpleListView(
-                        items = artists.map { it.name to "${it.albumCount} album(s)" },
+                    section == NavSection.ARTISTS -> ImageListView(
+                        items = artists.map { ImageRowData(it.name, "${it.albumCount} album(s)", api.coverUrl(it.imageHash)) },
+                        api = api,
+                        imageLoader = imageLoader,
                         palette = palette,
                         onClick = { idx ->
                             val a = artists[idx]
@@ -539,8 +541,10 @@ fun LibraryScreen(
                             }
                         }
                     )
-                    section == NavSection.GENRES -> SimpleListView(
-                        items = genres.map { it.name to "${it.count} album(s)" },
+                    section == NavSection.GENRES -> ImageListView(
+                        items = genres.map { ImageRowData(it.name, "${it.count} album(s)", api.coverUrl(it.coverHash)) },
+                        api = api,
+                        imageLoader = imageLoader,
                         palette = palette,
                         onClick = { idx ->
                             val g = genres[idx]
@@ -550,8 +554,10 @@ fun LibraryScreen(
                             }
                         }
                     )
-                    section == NavSection.YEARS -> SimpleListView(
-                        items = years.map { it.year.toString() to "${it.count} album(s)" },
+                    section == NavSection.YEARS -> ImageListView(
+                        items = years.map { ImageRowData(it.year.toString(), "${it.count} album(s)", api.coverUrl(it.coverHash)) },
+                        api = api,
+                        imageLoader = imageLoader,
                         palette = palette,
                         onClick = { idx ->
                             val y = years[idx]
@@ -561,8 +567,10 @@ fun LibraryScreen(
                             }
                         }
                     )
-                    section == NavSection.PLAYLISTS -> SimpleListView(
-                        items = playlists.map { it.name to "${it.trackCount} titre(s)" },
+                    section == NavSection.PLAYLISTS -> ImageListView(
+                        items = playlists.map { ImageRowData(it.name, "${it.trackCount} titre(s)", api.coverUrl(it.coverHash)) },
+                        api = api,
+                        imageLoader = imageLoader,
                         palette = palette,
                         onClick = { idx ->
                             val p = playlists[idx]
@@ -604,6 +612,20 @@ fun LibraryScreen(
                             Spacer(Modifier.height(10.dp))
                             val res = searchResult
                             if (res != null) {
+                                if (res.albums.isNotEmpty()) {
+                                    Text("ALBUMS", style = MaterialTheme.typography.labelMedium, color = palette.muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+                                    ImageListView(
+                                        items = res.albums.map { al ->
+                                            ImageRowData(al.title, al.artist + (al.year?.let { " · $it" } ?: ""), api.coverUrl(al.coverHash))
+                                        },
+                                        api = api,
+                                        imageLoader = imageLoader,
+                                        palette = palette,
+                                        onClick = { idx -> openAlbum(res.albums[idx]) }
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("TITRES", style = MaterialTheme.typography.labelMedium, color = palette.muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+                                }
                                 TrackListView(res.tracks, api, imageLoader, palette, ::playList)
                             }
                         }
@@ -741,6 +763,56 @@ private fun TrackListView(
                     }
                     if (t.durationMs > 0) {
                         Text(formatDuration(t.durationMs), style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class ImageRowData(val title: String, val sub: String, val imageUrl: String?)
+
+@Composable
+private fun ImageListView(
+    items: List<ImageRowData>,
+    api: GalaxieApi,
+    imageLoader: ImageLoader,
+    palette: GalaxiePalette,
+    onClick: (Int) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(items) { idx, it ->
+            Surface(
+                color = palette.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier.fillMaxWidth().clickable { onClick(idx) }
+            ) {
+                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (it.imageUrl != null) {
+                        AsyncImage(
+                            model = it.imageUrl,
+                            imageLoader = imageLoader,
+                            contentDescription = it.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(palette.pillLight)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(palette.pillLight),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.MusicNote, null, tint = palette.muted, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(it.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = palette.fg)
+                        Text(it.sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = palette.muted)
                     }
                 }
             }
